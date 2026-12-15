@@ -4,9 +4,13 @@ using Gsr.Abstractions.Results;
 namespace Gsr.Scheduling.Contracts;
 
 /// <summary>
-/// Single-writer buffer of typed command proposals owned by one processor or partition. Index in the frozen
-/// sequence is the deterministic <c>LocalSequence</c>. Once frozen, the buffer rejects writes and cannot be
-/// frozen again.
+/// Single-writer buffer of typed command proposals owned by one processor or partition. Only the creating
+/// processor or the commit coordinator may write to it; the buffer holds no World, snapshot, or command envelope
+/// state. Index in the detached read-only snapshot returned by <see cref="Freeze"/> is the deterministic
+/// <c>LocalSequence</c> (monotonic from zero in acceptance order). Once frozen, the buffer rejects writes, keeps
+/// the snapshot immutable, and cannot be frozen again. Admission is synchronized defensively so accidental
+/// concurrent use cannot corrupt the internal sequence, but the single-writer discipline remains a caller
+/// invariant.
 /// </summary>
 public sealed class IntentBuffer : ICommandProposalSink
 {

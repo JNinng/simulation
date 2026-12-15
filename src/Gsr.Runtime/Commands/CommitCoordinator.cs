@@ -8,7 +8,8 @@ using Gsr.Scheduling.Contracts;
 namespace Gsr.Runtime.Commands;
 
 /// <summary>
-/// Policy used to translate an unexpected exception thrown by a command handler into a typed rejection.
+/// Policy used to translate an unexpected exception encountered while processing one command (including an
+/// exception thrown by its handler) into a typed rejection without aborting unrelated commands in the batch.
 /// </summary>
 public enum HandlerExceptionPolicy : byte
 {
@@ -105,7 +106,9 @@ public sealed class CommitCoordinator : ICommitCoordinator
             throw new ArgumentNullException(nameof(buffers));
         }
 
-        List<MergedCommand> merged = MergeBuffers(tick, buffers);
+        List<IntentBuffer> orderedBuffers = ValidateAndOrderBuffers(buffers);
+        List<FrozenIntentBuffer> frozenBuffers = FreezeBuffers(orderedBuffers);
+        List<MergedCommand> merged = MergeBuffers(tick, frozenBuffers);
         merged.Sort(MergedCommandComparer.Instance);
 
         List<CommandResult> results = new(merged.Count);
@@ -117,7 +120,6 @@ public sealed class CommitCoordinator : ICommitCoordinator
         {
             ICommand command = merged[index].Command;
             CommandResult result;
-            bool isFreshAccepted = false;
 
             if (index >= _options.MaxCommands)
             {
@@ -128,10 +130,23 @@ public sealed class CommitCoordinator : ICommitCoordinator
             }
             else
             {
-                result = ProcessCommand(tick, command, out isFreshAccepted);
-                if (isFreshAccepted)
+                EventId[] freshEventIds = Array.Empty<EventId>();
+                try
                 {
-                    AddEventIds(result.Events, publishedEvents);
+                    result = ProcessCommand(tick, command, out freshEventIds);
+                }
+                catch (Exception exception)
+                {
+                    freshEventIds = Array.Empty<EventId>();
+                    result = Rejected(
+                        command.Id,
+                        GetUnexpectedFailureErrorCode(),
+                        FormatExceptionReason(exception));
+                }
+
+                for (int eventIndex = 0; eventIndex < freshEventIds.Length; eventIndex++)
+                {
+                    publishedEvents.Add(freshEventIds[eventIndex]);
                 }
             }
 
@@ -154,32 +169,98 @@ public sealed class CommitCoordinator : ICommitCoordinator
             Array.AsReadOnly(publishedEvents.ToArray()));
     }
 
-    private static void AddEventIds(IReadOnlyList<EventEnvelope> events, List<EventId> destination)
+    private ErrorCode GetUnexpectedFailureErrorCode()
     {
-        for (int index = 0; index < events.Count; index++)
-        {
-            destination.Add(events[index].Id);
-        }
+        return _options.HandlerExceptionPolicy == HandlerExceptionPolicy.InternalError
+            ? ErrorCode.InternalError
+            : ErrorCode.CoreInvariantViolation;
     }
 
-    private List<MergedCommand> MergeBuffers(long tick, IReadOnlyList<IntentBuffer> buffers)
+    private static string FormatExceptionReason(Exception exception)
     {
-        List<MergedCommand> merged = new();
-        for (int bufferIndex = 0; bufferIndex < buffers.Count; bufferIndex++)
+        return $"{exception.GetType().Name}: {exception.Message}";
+    }
+
+    private static List<IntentBuffer> ValidateAndOrderBuffers(IReadOnlyList<IntentBuffer> buffers)
+    {
+        List<IntentBuffer> ordered = new(buffers.Count);
+        HashSet<IntentBuffer> seenBuffers = new();
+        HashSet<BufferIdentity> seenIdentities = new();
+
+        for (int index = 0; index < buffers.Count; index++)
         {
-            IntentBuffer? buffer = buffers[bufferIndex];
+            IntentBuffer? buffer = buffers[index];
             if (buffer is null)
             {
-                throw new ArgumentException("Intent buffer list contains a null entry.", nameof(buffers));
+                throw new ArgumentException(
+                    $"Intent buffer at index {index} is null.",
+                    nameof(buffers));
             }
 
-            IReadOnlyList<ICommand> frozen = buffer.Freeze();
+            if (!seenBuffers.Add(buffer))
+            {
+                throw new ArgumentException(
+                    $"Intent buffer at index {index} for processor '{buffer.ProcessorId}' partition " +
+                    $"{buffer.PartitionId} is referenced more than once.",
+                    nameof(buffers));
+            }
+
+            BufferIdentity identity = new(buffer.ProcessorId, buffer.PartitionId);
+            if (!seenIdentities.Add(identity))
+            {
+                throw new ArgumentException(
+                    $"Intent buffer at index {index} duplicates processor '{buffer.ProcessorId}' " +
+                    $"partition {buffer.PartitionId}.",
+                    nameof(buffers));
+            }
+
+            ordered.Add(buffer);
+        }
+
+        ordered.Sort(IntentBufferComparer.Instance);
+        return ordered;
+    }
+
+    private static List<FrozenIntentBuffer> FreezeBuffers(List<IntentBuffer> orderedBuffers)
+    {
+        List<FrozenIntentBuffer> frozenBuffers = new(orderedBuffers.Count);
+        for (int index = 0; index < orderedBuffers.Count; index++)
+        {
+            IntentBuffer buffer = orderedBuffers[index];
+            IReadOnlyList<ICommand> snapshot;
+            try
+            {
+                snapshot = buffer.Freeze();
+            }
+            catch (InvalidOperationException exception)
+            {
+                throw new InvalidOperationException(
+                    $"Intent buffer for processor '{buffer.ProcessorId}' partition {buffer.PartitionId} " +
+                    $"could not be frozen: {exception.Message}",
+                    exception);
+            }
+
+            frozenBuffers.Add(new FrozenIntentBuffer(buffer.ProcessorId, buffer.PartitionId, snapshot));
+        }
+
+        return frozenBuffers;
+    }
+
+    private List<MergedCommand> MergeBuffers(long tick, List<FrozenIntentBuffer> frozenBuffers)
+    {
+        List<MergedCommand> merged = new();
+        for (int bufferIndex = 0; bufferIndex < frozenBuffers.Count; bufferIndex++)
+        {
+            FrozenIntentBuffer buffer = frozenBuffers[bufferIndex];
+            IReadOnlyList<ICommand> frozen = buffer.Commands;
             for (int localSequence = 0; localSequence < frozen.Count; localSequence++)
             {
                 ICommand? command = frozen[localSequence];
                 if (command is null)
                 {
-                    throw new InvalidOperationException("Frozen intent buffer contains a null command.");
+                    throw new InvalidOperationException(
+                        $"Frozen intent buffer for processor '{buffer.ProcessorId}' partition " +
+                        $"{buffer.PartitionId} contains a null command at local sequence {localSequence}.");
                 }
 
                 CommandOrderKey orderKey = new(
@@ -196,9 +277,9 @@ public sealed class CommitCoordinator : ICommitCoordinator
         return merged;
     }
 
-    private CommandResult ProcessCommand(long tick, ICommand command, out bool isFreshAccepted)
+    private CommandResult ProcessCommand(long tick, ICommand command, out EventId[] freshEventIds)
     {
-        isFreshAccepted = false;
+        freshEventIds = Array.Empty<EventId>();
 
         Result<CommandEnvelope> envelopeResult = _envelopes.Resolve(command);
         if (!envelopeResult.IsSuccess)
@@ -247,8 +328,16 @@ public sealed class CommitCoordinator : ICommitCoordinator
             return cached;
         }
 
-        if (envelope.ExpectedVersion.HasValue && _versionSource is not null)
+        if (envelope.ExpectedVersion.HasValue)
         {
+            if (_versionSource is null)
+            {
+                return Rejected(
+                    command.Id,
+                    ErrorCode.InvalidState,
+                    "Command declares an expected version but no version source is configured.");
+            }
+
             Result<long> currentVersion = _versionSource.GetCurrentVersion(command);
             if (!currentVersion.IsSuccess)
             {
@@ -272,28 +361,13 @@ public sealed class CommitCoordinator : ICommitCoordinator
             envelope.Causality,
             _options.IsCommitAuthorized);
 
-        CommandResult? handlerResult;
-        try
+        Result<CommandResult> dispatch = _handlers.Dispatch(command, in context);
+        if (!dispatch.IsSuccess)
         {
-            Result<CommandResult> dispatch = _handlers.Dispatch(command, in context);
-            if (!dispatch.IsSuccess)
-            {
-                return RejectFromError(command.Id, dispatch.Error);
-            }
-
-            handlerResult = dispatch.Value;
-        }
-        catch (Exception exception)
-        {
-            ErrorCode errorCode = _options.HandlerExceptionPolicy == HandlerExceptionPolicy.InternalError
-                ? ErrorCode.InternalError
-                : ErrorCode.CoreInvariantViolation;
-            return Rejected(
-                command.Id,
-                errorCode,
-                $"{exception.GetType().Name}: {exception.Message}");
+            return RejectFromError(command.Id, dispatch.Error);
         }
 
+        CommandResult? handlerResult = dispatch.Value;
         if (handlerResult is null)
         {
             return Rejected(
@@ -320,8 +394,13 @@ public sealed class CommitCoordinator : ICommitCoordinator
                     "Accepted command result has a null event list.");
             }
 
+            if (!TryCollectEventIds(handlerResult.Events, out EventId[] eventIds, out string? reason))
+            {
+                return Rejected(command.Id, ErrorCode.CoreInvariantViolation, reason!);
+            }
+
             _idempotencyCache.Store(command.Id, envelope.IdempotencyKey, handlerResult);
-            isFreshAccepted = true;
+            freshEventIds = eventIds;
             return handlerResult;
         }
 
@@ -342,6 +421,35 @@ public sealed class CommitCoordinator : ICommitCoordinator
         }
 
         return handlerResult;
+    }
+
+    private static bool TryCollectEventIds(
+        IReadOnlyList<EventEnvelope> events,
+        out EventId[] eventIds,
+        out string? reason)
+    {
+        eventIds = Array.Empty<EventId>();
+        reason = null;
+        if (events.Count == 0)
+        {
+            return true;
+        }
+
+        EventId[] collected = new EventId[events.Count];
+        for (int index = 0; index < events.Count; index++)
+        {
+            EventEnvelope? envelope = events[index];
+            if (envelope is null)
+            {
+                reason = $"Accepted command result event at index {index} is null.";
+                return false;
+            }
+
+            collected[index] = envelope.Id;
+        }
+
+        eventIds = collected;
+        return true;
     }
 
     private bool TryValidateEnvelope(
@@ -437,6 +545,54 @@ public sealed class CommitCoordinator : ICommitCoordinator
             Array.Empty<EventEnvelope>());
     }
 
+    private readonly record struct BufferIdentity(string ProcessorId, int PartitionId);
+
+    private sealed class FrozenIntentBuffer
+    {
+        public FrozenIntentBuffer(string processorId, int partitionId, IReadOnlyList<ICommand> commands)
+        {
+            ProcessorId = processorId;
+            PartitionId = partitionId;
+            Commands = commands;
+        }
+
+        public string ProcessorId { get; }
+
+        public int PartitionId { get; }
+
+        public IReadOnlyList<ICommand> Commands { get; }
+    }
+
+    private sealed class IntentBufferComparer : IComparer<IntentBuffer>
+    {
+        public static IntentBufferComparer Instance { get; } = new();
+
+        private IntentBufferComparer()
+        {
+        }
+
+        public int Compare(IntentBuffer? x, IntentBuffer? y)
+        {
+            if (ReferenceEquals(x, y))
+            {
+                return 0;
+            }
+
+            if (x is null)
+            {
+                return -1;
+            }
+
+            if (y is null)
+            {
+                return 1;
+            }
+
+            int comparison = string.CompareOrdinal(x.ProcessorId, y.ProcessorId);
+            return comparison != 0 ? comparison : x.PartitionId.CompareTo(y.PartitionId);
+        }
+    }
+
     private sealed class MergedCommand
     {
         public MergedCommand(CommandOrderKey orderKey, ICommand command)
@@ -475,7 +631,7 @@ public sealed class CommitCoordinator : ICommitCoordinator
                 return 1;
             }
 
-            int comparison = CommandOrderKeyComparer.Instance.Compare(x.OrderKey, y.OrderKey);
+            int comparison = SchedulingCommandOrderKeyComparer.Instance.Compare(x.OrderKey, y.OrderKey);
             if (comparison != 0)
             {
                 return comparison;

@@ -191,7 +191,7 @@
 
 ### 6.2 决策状态
 
-**Accepted：** ADR-001–ADR-007、ADR-019–ADR-023。
+**Accepted：** ADR-001–ADR-007、ADR-013、ADR-016（均为首版范围）、ADR-019–ADR-023。
 
 **Proposed（建议基线已写入，但必须完成原型验证）：**
 
@@ -205,9 +205,7 @@
 
 - ADR-011：ECS 后端（首版 SoA，第三方 ECS Adapter PoC）。
 - ADR-012：未来 L2 Mod 脚本后端（Wasm 优先评估，Lua/进程外为候选）。
-- ADR-013：是否承诺跨平台位级确定性；首版只按 LocalDeterministic。
 - ADR-014：网络 lockstep、rollback 或 server-authoritative 复制协议；首版不承诺。
-- ADR-016：目标游戏引擎、NativeAOT、裁剪和多 TFM 兼容矩阵；首版 `net10.0`/Headless 基线已明确。
 - ADR-018：多 Partition 多写者并行；首版单 World 单逻辑提交者。
 
 ## 7. 自动化交叉检查结果
@@ -240,7 +238,7 @@
 2. RNG 已知向量、统计质量、跨版本存档续序列和多 Worker 不变性。
 3. JSON Codec 在真实快照规模下的写入/恢复时间、内存、文件体积；若不达标再替换二进制 Codec。
 4. SoA 后端与第三方 ECS Adapter 的真实 100k/500k 负载和 AOT 兼容比较。
-5. 目标引擎/宿主矩阵；Unity/IL2CPP、NativeAOT、裁剪及旧 TFM 未承诺兼容。
+5. 首版宿主已决策为 Headless .NET（ADR-016）；目标引擎/宿主矩阵仍未定，Unity/IL2CPP、NativeAOT、裁剪及旧 TFM 未承诺兼容。
 6. 多 Partition、跨平台位级确定性和网络回滚协议仍然是未来独立决策，不得在首版实现中自行引入。
 
 ### 8.2 当前文档包没有声称完成的工作

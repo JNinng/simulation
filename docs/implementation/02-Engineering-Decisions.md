@@ -16,10 +16,10 @@
 | ADR-010 | 存档编码 | Proposed | JSON Source Generator 作为可读首版；基准达不到时引入版本化二进制 codec |
 | ADR-011 | ECS 后端 | Open | 先自有 `IEntityStore` 适配口；对 Friflo/Arch/自研 SoA 做 PoC，禁止公共 API 泄漏供应商类型 |
 | ADR-012 | Mod 脚本执行后端 | Open | 首版仅 L0/L1；未来 Wasm 优先候选；Lua/进程外脚本为备选 |
-| ADR-013 | 确定性等级 | Open | 定义 LocalDeterministic 与 CrossPlatformBitwise 两级；首版承诺前者，后者须跨 CPU/OS 测试 |
+| ADR-013 | 确定性等级 | Accepted | 首版承诺 LocalDeterministic；CrossPlatformBitwise 未承诺，需另立 ADR |
 | ADR-014 | 网络同步/回滚 | Open | 首版不承诺 lockstep 或 rollback netcode；保留 InputLog/CommandJournal 扩展口 |
 | ADR-015 | Schema 兼容窗口 | Proposed | 首版保证当前版本与上一个 minor 可迁移；跨 major 由显式迁移包承接 |
-| ADR-016 | .NET 宿主部署模式 | Open | .NET 10 LTS 基线；Unity/NativeAOT/裁剪/AOT 适配需独立兼容矩阵 |
+| ADR-016 | .NET 宿主部署模式 | Accepted | 首版 `net10.0` + Headless .NET Host；Unity/NativeAOT/裁剪/AOT 适配另行决策 |
 | ADR-017 | 空间数值/量化 | Proposed | SpatialFrame 声明量纲和量化；权威位置优先定点/整数格，需导航基准验证 |
 | ADR-018 | 分区并行 | Open | 首版单 World 单逻辑提交者；后续按 Partition 分片，需跨分区消息协议 PoC |
 | ADR-019 | 属性缓存策略 | Accepted | Dirty Propagation + Version；读取 dirty 值可惰性拓扑重算或屏障批量重算 |
@@ -118,7 +118,7 @@ OPEN 项必须由技术负责人记录：决策人、目标平台、业务约束
 
 **推荐**：首版只实现 A；L2 候选优先评估 B，未通过安全审计前禁用。C/D 只有在产品脚本体验或隔离需求足以支撑专用运维成本时再评估。E 必须被视为宿主信任的进程内代码。**任务影响**：MOD-001/002/003；首版不阻塞 L0/L1。
 
-## ADR-013 · 确定性等级（Open）
+## ADR-013 · 确定性等级
 
 | 候选 | 定义 | 优点 | 代价/影响 |
 |---|---|---|---|
@@ -127,6 +127,8 @@ OPEN 项必须由技术负责人记录：决策人、目标平台、业务约束
 | C. SemanticDeterministic | 关键离散决策相同，数值结果允许明确误差 | 某些物理/数值后端更容易接入 | 难以定义跨领域可接受误差；不适合通用权威存档等价 |
 
 **推荐**：首版承诺 A；所有测试固定 `DeterminismProfile` 并记录运行环境。B 作为单独产品能力，只有目标平台、数值库和第三方依赖全矩阵实测后才对外承诺。C 只允许被明确标注为近似、非权威或可回退的子系统使用。**任务影响**：CORE-005、TEST-001、BENCH-001、Persistence metadata。
+
+**决策**（2026-12-15，决策人：项目负责人 JNinng）：首版采用候选 A，跨平台位级一致不作为首版目标。目标平台：Headless .NET 10 宿主（ADR-016）；业务约束：回放、存档续跑和测试要求同一环境内结果一致；候选实测：无，由 determinism suite 验证；兼容影响：不承诺跨 CPU/OS/Runtime 位级一致，测试继续固定 `DeterminismProfile` 并记录运行环境。候选 B 需要时另立 ADR。
 
 ## ADR-014 · 网络同步与回滚（Open）
 
@@ -149,7 +151,7 @@ OPEN 项必须由技术负责人记录：决策人、目标平台、业务约束
 
 **推荐**：A。当前 + 上一个 minor 必须被自动化兼容测试覆盖；跨 major 提供显式 Migration Package，先备份原档、在 Staging World 升级、验证后原子替换。**任务影响**：PERSIST-004、发布流程；在 schema 迁移框架实现前可按此基线编码。
 
-## ADR-016 · .NET 宿主、裁剪与 AOT（Open）
+## ADR-016 · .NET 宿主、裁剪与 AOT
 
 | 候选 | 优点 | 缺点/风险 | 影响范围 |
 |---|---|---|---|
@@ -158,7 +160,9 @@ OPEN 项必须由技术负责人记录：决策人、目标平台、业务约束
 | C. `net10.0` + 后续多目标 TFM | 先建立现代实现，之后按宿主矩阵加目标 | 可能出现条件编译和不同实现路径；必须保持 Contract Tests 一致 | 所有程序集和 CI |
 | D. 特定引擎版本专用 Runtime Fork | 可以针对引擎约束优化 | 分叉维护成本高，容易与主线契约漂移 | Engine Adapter、发布矩阵 |
 
-**推荐**：首版 `net10.0` + Headless，SDK 固定 `10.0.405`；在目标游戏引擎/平台明确后先做 Adapter/兼容 PoC，再决定是否多目标。选 .NET 10 是因为它是仍在支持期的 LTS（截至 2026-12-15 支持至 2028-11-14）；.NET 11 虽为当前最新 STS，但首版不追逐 STS。SDK 10.0.405 于 2026-12-08 发布并提供 C# 14.0。序列化使用 Source Generation，避免依赖运行时反射扫描；`NativeAOT`、trim、Unity IL2CPP 均在矩阵通过前不对外承诺。官方核验：[.NET 支持策略](https://dotnet.microsoft.com/en-us/platform/support/policy)、[.NET 10 下载与 SDK 版本](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)。**任务影响**：BOOT-001、Persistence、Host；目标宿主必须在产品级 Alpha 前确定。
+**推荐**：首版 `net10.0` + Headless，SDK 固定 `10.0.405`；在目标游戏引擎/平台明确后先做 Adapter/兼容 PoC，再决定是否多目标。选 .NET 10 是因为它是仍在支持期的 LTS（截至 2026-12-15 支持至 2028-11-14）；.NET 11 虽为当前最新 STS，但首版不追逐 STS。SDK 10.0.405 于 2026-12-08 发布并提供 C# 14.0。序列化使用 Source Generation，避免依赖运行时反射扫描；`NativeAOT`、trim、Unity IL2CPP 均在矩阵通过前不对外承诺。官方核验：[.NET 支持策略](https://dotnet.microsoft.com/en-us/platform/support/policy)、[.NET 10 下载与 SDK 版本](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)。**任务影响**：BOOT-001、Persistence、Host；首版不涉及引擎适配，目标引擎确定后另立 ADR。
+
+**决策**（2026-12-15，决策人：项目负责人 JNinng）：首版采用候选 A，只支持 Headless .NET Host，单 TFM `net10.0`，SDK 固定 `10.0.405`。目标平台：Headless .NET 10 宿主，首版没有游戏引擎目标；业务约束：headless first，宿主适配可选；候选实测：无，首版不涉及引擎适配；兼容影响：不承诺 Unity/IL2CPP、NativeAOT、裁剪及旧 TFM 兼容。目标引擎/平台确定后另立 ADR，先做 Adapter/兼容 PoC 再决定是否多目标。
 
 ## ADR-017 · Spatial 数值与量化（Proposed）
 

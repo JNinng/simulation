@@ -32,7 +32,7 @@ namespace Gsr.ContractTests
             repository.AddProject("Gsr.Abstractions");
             repository.AddProject("Gsr.Events", "Gsr.Abstractions");
             repository.AddProject("Gsr.Time", "Gsr.Abstractions");
-            repository.AddProject("Gsr.Scheduling", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Scheduling", "Gsr.Abstractions", "Gsr.Time");
             repository.AddProject("Gsr.Runtime", "Gsr.Abstractions", "Gsr.Events", "Gsr.Time", "Gsr.Scheduling");
             repository.AddProject("Gsr.Domains.Combat", "Gsr.Abstractions", "Gsr.Events", "Gsr.Time");
             repository.AddProject("Gsr.Domains.Agriculture", "Gsr.Abstractions", "Gsr.Events");
@@ -152,6 +152,29 @@ namespace Gsr.ContractTests
             using var repository = new TemporaryRepository();
             repository.AddProject("Gsr.Time", "Gsr.Fields");
             repository.AddProject("Gsr.Fields");
+
+            var violation = Assert.Single(repository.Check());
+            Assert.Equal(DependencyRuleIds.ProductionDirectDependencyNotAllowed, violation.RuleId);
+        }
+
+        [Fact]
+        public void Check_SchedulingReferencingTime_ReturnsNoViolations()
+        {
+            using var repository = new TemporaryRepository();
+            repository.AddProject("Gsr.Abstractions");
+            repository.AddProject("Gsr.Time", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Scheduling", "Gsr.Abstractions", "Gsr.Time");
+
+            var violations = repository.Check();
+            Assert.Empty(violations);
+        }
+
+        [Fact]
+        public void Check_SchedulingReferencingUnlistedProject_ReportsDirectDependencyNotAllowed()
+        {
+            using var repository = new TemporaryRepository();
+            repository.AddProject("Gsr.Scheduling", "Gsr.Events");
+            repository.AddProject("Gsr.Events");
 
             var violation = Assert.Single(repository.Check());
             Assert.Equal(DependencyRuleIds.ProductionDirectDependencyNotAllowed, violation.RuleId);
@@ -996,7 +1019,7 @@ namespace Gsr.ContractTests
                 ["Gsr.Storage.Soa"] = Allowed("Gsr.Storage.Abstractions", "Gsr.Abstractions"),
                 ["Gsr.Storage.EcsAdapter"] = Allowed("Gsr.Storage.Abstractions", "Gsr.Abstractions"),
                 ["Gsr.Time"] = Allowed("Gsr.Abstractions"),
-                ["Gsr.Scheduling"] = Allowed("Gsr.Abstractions"),
+                ["Gsr.Scheduling"] = Allowed("Gsr.Abstractions", "Gsr.Time"),
                 ["Gsr.Events"] = Allowed("Gsr.Abstractions"),
                 ["Gsr.Rules.Abstractions"] = Allowed("Gsr.Abstractions"),
                 ["Gsr.Rules.Runtime"] = Allowed(

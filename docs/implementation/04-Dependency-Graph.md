@@ -50,6 +50,7 @@ flowchart LR
   StoreEcs --> A
   Time --> A
   Sched --> A
+  Sched --> Time
   Events --> A
   RuleA --> A
   Rules --> RuleA
@@ -163,7 +164,7 @@ flowchart LR
 
 1. `Gsr.Abstractions` 不引用任何其他 GSR 项目。
 2. `Gsr.Runtime` 可引用 Abstractions、Storage.Abstractions、Scheduling、Events、Time、Diagnostics.Abstractions；不得引用 Domain、Rules.Runtime、Mods.Runtime、Persistence.Json 的具体类。它的 CommitCoordinator 消费 Scheduling 的 IntentBuffer。
-3. Scheduling、Events、Time、Storage.*、Attributes、Relations、Spatial.*、Fields 只向 Abstractions 和各自明确列出的基础端口依赖，不向 Runtime 或具体 Domain 依赖。IntentBuffer 的 ICommand 来自 Abstractions.Commands，因此不会形成 Scheduling→Runtime→Scheduling 环。
+3. Scheduling、Events、Time、Storage.*、Attributes、Relations、Spatial.*、Fields 只向 Abstractions 和各自明确列出的基础端口依赖，不向 Runtime 或具体 Domain 依赖。Scheduling 额外依赖 Time，因为 API-SCHED-001 的 ProcessorContext 需要 Gsr.Time.Contracts.SimulationTick；Time 只依赖 Abstractions，因此不会形成环。IntentBuffer 的 ICommand 来自 Abstractions.Commands，因此不会形成 Scheduling→Runtime→Scheduling 环。
 4. Rules.Abstractions 只依赖 Abstractions；其中 TimePoint/TimeDuration/TimeDomainId 是 Abstractions.Messages 的值类型。Rules.Runtime 可依赖 Rules.Abstractions、Events、Time、Attributes 的公开端口和 Runtime 公共入口，但不依赖 Combat/Agriculture。
 5. Persistence.Abstractions 只依赖 Abstractions；Persistence.Json 可依赖 Persistence.Abstractions 和 BCL JSON；`IWorldRestorer` 放在 `Gsr.Persistence.Runtime` namespace，由 `Gsr.Persistence.Json` assembly 提供 adapter 实现；该 assembly 可引用 Gsr.Runtime，而 Gsr.Runtime 不引用 Persistence。具体 Domain 作为 `ISnapshotParticipant` 插件注册，不由 Persistence 项目引用。
 6. Domain 项目可引用 Core 公共 API（含 Runtime Commands/World/Transactions）与自己确实需要的基础模块。Domain A 不得引用 Domain B；跨域流程放入 `Gsr.Integrations.*`。CalendarWeather 只发布 `SeasonStarted`；Integration Adapter 将其转换为农业的 `ProcessCropSeasonCommand`，Agriculture API 只接受稳定 Calendar/Season Key（字符串命名空间键）与序号，不引用 CalendarWeather DTO。
@@ -203,7 +204,7 @@ CI 校验以下规则：
 | `Gsr.Storage.Soa` | Storage.Abstractions、Abstractions | 首版 SoA 后端 |
 | `Gsr.Storage.EcsAdapter`（可选） | Storage.Abstractions、Abstractions | 第三方 ECS 适配，不把供应商类型泄漏到公共 API |
 | `Gsr.Time` | Abstractions | 时间域与 Timer 数据/到期服务 |
-| `Gsr.Scheduling` | Abstractions | Processor DAG、IntentBuffer 与执行计划 |
+| `Gsr.Scheduling` | Abstractions、Time | Processor DAG、IntentBuffer 与执行计划；ProcessorContext 需要 SimulationTick，Time 不反向依赖 Scheduling |
 | `Gsr.Events` | Abstractions | Event Queue/Dispatcher/Schema |
 | `Gsr.Rules.Abstractions` | Abstractions | Rule DTO/AST/SPI |
 | `Gsr.Rules.Runtime` | Rules.Abstractions、Abstractions、Events、Time、Attributes、Runtime | 规则索引/编译/执行；只调用公开端口 |

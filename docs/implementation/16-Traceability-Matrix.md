@@ -1,0 +1,53 @@
+# 16 · 架构需求到实现追踪矩阵
+
+`源章节` 指原始 GSR 架构稿章节/语义。测试编号见 `11-Testing-and-Benchmarks.md`；验收编号见 `15-Acceptance-Criteria.md`。所有关键要求已分配任务；“开放”表示实现路线已分配但产品决策未定。
+
+| 架构需求 | 工程模块 | 核心接口 | 实施任务 | 测试用例 | 验收标准 |
+|---|---|---|---|---|---|
+| 领域模型优先、多数据域 | Runtime/Storage/Relations/Fields | API-CORE-003, API-STORE-001, API-REL-001, API-FIELD-001 | CORE-002, STORE-001, REL-001, FIELD-001 | TEST-CORE-001, TEST-LIFE-001 | AC-002, AC-006 |
+| 稳定身份/句柄与引用失效 | Abstractions/Runtime | API-CORE-001/002 | CORE-001, CORE-002 | TEST-CORE-001 | AC-002 |
+| Definition ID/Version/ContentHash 解析与重建 | Abstractions/Runtime/Mods | API-CORE-001, API-CORE-008, API-MOD-001/002 | CORE-001, DEF-001, MOD-001/002 | TEST-DEF-001, TEST-MOD-001 | AC-002, AC-008 |
+| 世界生命周期与模块组合 | Runtime | API-CORE-003 | CORE-002, CORE-006 | TEST-CORE-001, TEST-SCHED-001 | AC-002, AC-003 |
+| ECS 只用于高频实体，结构变化屏障提交 | Storage | API-STORE-001 | STORE-001 | Store contract suite | AC-002 |
+| Command/Event/Query/Intent 职责区分 | Runtime/Events/Scheduling | API-CORE-004, API-EVT-001, API-SCHED-003 | CORE-003, CORE-004, SCHED-002 | TEST-EVT-001 | AC-003 |
+| 确定性排序与因果控制 | Events/Runtime | API-EVT-001, API-CORE-004 | CORE-004, CORE-006 | TEST-EVT-001 | AC-003 |
+| Tick/TimeDomain/Calendar/Timer | Time | API-TIME-001/002 | TIME-001, TIME-002, CAL-001 | TEST-SCHED-001, TEST-TIMER-001 | AC-003, AC-006 |
+| DAG Scheduler/ReadSet/WriteSet | Scheduling | API-SCHED-001/002 | SCHED-001, SCHED-002 | TEST-SCHED-002 | AC-003 |
+| 单写者和并行 Intent | Runtime/Scheduling | API-SCHED-003 | CORE-006, SCHED-002 | TEST-SCHED-002 | AC-003 |
+| 确定性 RNG | Abstractions/Runtime | API-CORE-005 | CORE-005 | TEST-RNG-001 | AC-003, AC-005 |
+| Rule Definition/Instance/AST 与强类型事件 Payload 字段读取 | Rules/Events | API-RULE-001/002/003；TriggerPayloadFieldNode、TriggerFieldActionValueBinding、RuleValue、ITriggerPayloadSchemaRegistry、IActionParameterSchemaRegistry、IRuleActionProvider | RULE-001, RULE-002, RULE-003 | TEST-RULE-001 | AC-004 |
+| Trigger 多源索引/增量评估 | Rules/Events/Time | API-RULE-003 | RULE-003 | TEST-RULE-001 | AC-004 |
+| Scope/Target Resolver/稳定排序 | Rules/Spatial/Relations | API-RULE-004 | RULE-004, REL-001, SPAT-001 | TEST-RULE-001 | AC-004, AC-006 |
+| ActionPlan/预算/有限递归/撤销资源 | Rules | API-RULE-003 | RULE-005 | TEST-RULE-002 | AC-004 |
+| Attribute schema 和阶段计算/Explain | Attributes | API-ATTR-001/002 | ATTR-001, ATTR-002 | TEST-ATTR-001 | AC-004 |
+| 派生资源所有权与幂等清理 | Core Lifecycle / Rules / StatusEffects | API-CORE-007, API-DOMAIN-008 | RULE-005, EFFECT-001 | TEST-LIFE-001, TEST-RULE-002 | AC-004, AC-007 |
+| Effect 与 Modifier 分离及清理 | StatusEffects/Attributes/Time | API-DOMAIN-008, API-CORE-007, API-ATTR-002, API-TIME-002 | EFFECT-001 | TEST-LIFE-001 | AC-007 |
+| 资源预留/提交/回滚/账本 | Economy | API-TX-001 | ECON-001, ECON-002 | TEST-TX-001 | AC-005, AC-007 |
+| 跨域 Saga/Outbox | Economy/Runtime/Persistence | API-TX-001, API-PERSIST-001 | ECON-002, PERSIST-002 | TEST-TX-001, TEST-PERSIST-001 | AC-005 |
+| 快照 DTO/Schema/Migration | Persistence | API-PERSIST-001/002 | PERSIST-001..004 | TEST-PERSIST-001 | AC-005 |
+| Relation Graph | Relations | API-REL-001 | REL-001 | relation contract suite | AC-006 |
+| Spatial Frame/Query | Spatial | API-SPAT-001 | SPAT-001 | spatial contract suite | AC-006 |
+| Field Chunked SoA | Fields | API-FIELD-001 | FIELD-001 | field contract suite | AC-006 |
+| Combat Pipeline/同步 Hook/typed DamageResolved event | Combat/Events | API-DOMAIN-001；CombatEventSchemas.DamageResolved v1 | COMBAT-001 | combat pipeline tests、TEST-RULE-001 | AC-007 |
+| Skill Cast State Machine | Skills | API-DOMAIN-002 | SKILL-001 | skill transition tests | AC-007 |
+| Projectile persistence/RNG | Projectiles | API-DOMAIN-003 | PROJ-001 | projectile continuation tests | AC-007 |
+| Calendar/Season/Weather 与农业季节命令桥接 | CalendarWeather/Integration | API-DOMAIN-004/005；SeasonStarted→ProcessCropSeasonCommand | CAL-001, AGRI-002, INTEG-001 | calendar boundary tests、E2E-FIRE-001 | AC-006, AC-009 |
+| Agriculture/Soil/Crop/Threshold/Quality Calculator | Agriculture / Field / Integration（Calendar 通过桥接命令） | API-DOMAIN-004/005, API-FIELD-001, ICropQualityCalculator | AGRI-001, AGRI-002, FIELD-001, INTEG-001 | E2E-FIRE-001 | AC-006, AC-007, AC-009 |
+| Inventory per-item stock and reservation | Economy | API-DOMAIN-006, API-TX-001 | ECON-001, ECON-002 | TEST-TX-001 | AC-005, AC-007 |
+| Organization/Relation/Rule composition | Organization | API-DOMAIN-007, API-REL-001, API-RULE-001 | ORG-001 | organization integration tests | AC-007 |
+| 组织策略/治理聚合及解散清理 | Organization | API-DOMAIN-007, API-REL-001, API-CORE-007 | ORG-001 | organization integration tests / save-load | AC-007 |
+| Mod Manifest/依赖/权限/生命周期 | Mods | API-MOD-001/002 | MOD-001, MOD-002 | TEST-MOD-001 | AC-008 |
+| L0/L1 DSL 安全执行 | Mods/Rules | API-MOD-001/002, API-RULE-002 | MOD-003 | TEST-MOD-001, TEST-RULE-002 | AC-008 |
+| Diagnostics/Explain/Profiler | Diagnostics | API-DIAG-001 | DIAG-001 | trace contract tests | AC-003, AC-010 |
+| 无头可嵌入运行 | Host | API-CORE-003 | HOST-001 | headless sample tests | AC-009 |
+| P0/P1/P2 可扩容与性能测量 | Benchmarks | API-DIAG-001 | BENCH-001 | BENCH-* suite | AC-010 |
+
+## 未直接作为首版实现的原稿设想
+
+- GPU Gameplay：原稿明确不允许 GPU 决定权威离散状态；仅保留非权威/可回退数值任务，首版不安排 GPU Runtime 任务。
+- 分布式多机事务/跨机器 lockstep：原稿非目标，留 ADR-014；首版不声称支持。
+- 全功能 GUI Rule Editor、资产导入工具、渲染/动画/音频：不属于 GSR Runtime；可由外部工具消费 DSL/只读 Projection。
+- 任意不可信脚本/特权动态程序集热卸载：首版关闭或受控部署；ADR-012/022。
+
+以上内容均有明确“不在首版承诺”的依据，不构成未分配的必做任务。
+

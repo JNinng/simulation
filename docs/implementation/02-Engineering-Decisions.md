@@ -1,0 +1,190 @@
+# 02 · 工程决策记录（ADR）
+
+状态：`Accepted` 已采纳；`Proposed` 推荐但需原型验证；`Open` 必须由项目负责人决策。除非任务明确授权，不得修改 Accepted ADR。
+
+| ADR | 决策主题 | 状态 | 结论摘要 |
+|---|---|---|---|
+| ADR-001 | World/Object 身份 | Accepted | WorldId+KindId+StableId；RuntimeHandle 加 WorldEpoch |
+| ADR-002 | 权威写入和提交点 | Accepted | 每 World 单逻辑提交者；Worker 只读快照、写本地缓冲 |
+| ADR-003 | 命令/事件顺序 | Accepted | 固定 OrderKey；禁止依赖线程完成顺序 |
+| ADR-004 | Tick 与因果轮次 | Accepted | 固定主阶段；同 Tick 最多 8 个因果轮次，超限批次回滚 |
+| ADR-005 | Scheduler 并行 DAG | Accepted | Read/Write Resource Key 冲突建图；冲突按稳定 SystemId 串行偏序 |
+| ADR-006 | 事务边界 | Accepted | Domain Transaction 原子；跨长流程 Saga/Outbox |
+| ADR-007 | Rule AST 与目标 | Accepted | 强类型受限 AST；默认 Target Snapshot；预算编译检查 |
+| ADR-008 | Gameplay 数值类型 | Proposed | 权威数值首版优先 Q32.32；需目标平台吞吐/范围测试后定版 |
+| ADR-009 | 确定性 RNG | Proposed | xoshiro256** v1 + SplitMix64 派生；AlgorithmId/version/状态落档 |
+| ADR-010 | 存档编码 | Proposed | JSON Source Generator 作为可读首版；基准达不到时引入版本化二进制 codec |
+| ADR-011 | ECS 后端 | Open | 先自有 `IEntityStore` 适配口；对 Friflo/Arch/自研 SoA 做 PoC，禁止公共 API 泄漏供应商类型 |
+| ADR-012 | Mod 脚本执行后端 | Open | 首版仅 L0/L1；未来 Wasm 优先候选；Lua/进程外脚本为备选 |
+| ADR-013 | 确定性等级 | Open | 定义 LocalDeterministic 与 CrossPlatformBitwise 两级；首版承诺前者，后者须跨 CPU/OS 测试 |
+| ADR-014 | 网络同步/回滚 | Open | 首版不承诺 lockstep 或 rollback netcode；保留 InputLog/CommandJournal 扩展口 |
+| ADR-015 | Schema 兼容窗口 | Proposed | 首版保证当前版本与上一个 minor 可迁移；跨 major 由显式迁移包承接 |
+| ADR-016 | .NET 宿主部署模式 | Open | .NET 10 LTS 基线；Unity/NativeAOT/裁剪/AOT 适配需独立兼容矩阵 |
+| ADR-017 | 空间数值/量化 | Proposed | SpatialFrame 声明量纲和量化；权威位置优先定点/整数格，需导航基准验证 |
+| ADR-018 | 分区并行 | Open | 首版单 World 单逻辑提交者；后续按 Partition 分片，需跨分区消息协议 PoC |
+| ADR-019 | 属性缓存策略 | Accepted | Dirty Propagation + Version；读取 dirty 值可惰性拓扑重算或屏障批量重算 |
+| ADR-020 | Snapshot 原子写入 | Accepted | 临时文件/对象存储键、校验后原子替换；保留最近有效快照 |
+| ADR-021 | 未知扩展数据 | Accepted | OpaqueRecord 原样保留；不能解析的必需定义则拒绝激活该 World |
+| ADR-022 | 权限模型 | Accepted | Mod API 显式 CapabilityGrant；不可信 Mod 不得访问宿主任意服务 |
+| ADR-023 | Calendar 与 Agriculture 解耦 | Accepted | Agriculture 不引用 CalendarWeather；由 Integration Adapter 将 SeasonStarted 映射为 ProcessCropSeasonCommand |
+
+## ADR-001 · World/Object 身份
+
+**背景**：原稿的 `ObjectRef(Kind,Id)` 未体现世界边界。不同 World 可能产生相同 StableId；热重建 RuntimeHandle 也可能重用索引。
+
+**决策**：
+
+```csharp
+public readonly record struct WorldId(ulong High, ulong Low);
+public readonly record struct ObjectKindId(string Value);
+public readonly record struct StableId(ulong High, ulong Low);
+public readonly record struct ObjectRef(WorldId World, ObjectKindId Kind, StableId Id);
+public readonly record struct RuntimeHandle(int Index, uint Generation, ulong WorldEpoch);
+```
+
+`StableId` 在对象注销后永不复用。RuntimeHandle 只在 WorldEpoch 一致的运行时有效。跨 World 的对象关联只能使用明确的 `WorldLink`，默认的 ObjectRef 解析拒绝跨世界。
+
+## ADR-002 · 权威状态写入
+
+World 只有一个逻辑 `CommitCoordinator`；它可由固定线程驱动，但逻辑正确性不依赖线程亲和。Worker 输入为 immutable `TickReadSnapshot`，输出为线程私有 `IntentBuffer`。禁止传出可变组件引用或 Aggregate 引用。所有命令必须在协调器中排序、验证和提交。
+
+## ADR-003 · 确定性排序
+
+命令排序键：
+
+`(Tick, CommitPhaseOrdinal, ProcessorId, PartitionId, LocalSequence, CommandId)`。
+
+事件排序键：
+
+`(DueTick, EventClassOrder, PriorityDescending, CausalDepth, SourceStableId, Sequence, EventId)`。
+
+所有 tuple 字段均为显式类型；比较采用 ordinal 字符串/数字语义。稳定 ID 最后打破平局。CommandId 用于幂等；LocalSequence 在每个 Processor/Partition 单写缓冲区中从 0 递增。
+
+## ADR-004 · Tick 和因果轮次
+
+阶段顺序：`InputFreeze → TimeAdvance → TimerDelivery → DomainPreUpdate → DomainResolve → Commit → CausalRound[0..7] → LifecycleMaintenance → InvariantCheck → TickComplete → SnapshotBarrier`。Tick 开始编号为 0；一次推进结束后 `CompletedTick` 增 1；输入接受目标 Tick 明确为下一个未开始 Tick。当前阶段内产生的普通事件进入下一个因果轮次，不在调用栈递归派发。
+
+## ADR-005 · Scheduler 冲突构图
+
+Processor Descriptor 声明 `ReadSet`、`WriteSet`。对同一 ResourceAccessKey：读-读不冲突；任一写冲突。对原有显式 Before/After 约束建立边。对无序写冲突 Processor，按 `SystemId` ordinal 排序并添加方向边。若冲突有明确 commutative merge policy，可使用专门 Reducer，不能只声明“可并行”。最终拓扑排序；环报告参与节点和原因。
+
+## ADR-006 · 事务
+
+单一领域事务有 `Created → Preparing → Prepared → Committed`，或 `Aborted`；准备失败不会写权威状态。Commit 在同一 CommitCoordinator 内执行；操作包含 Undo/Compensation 数据。若 Commit 子步骤失败，按逆序 Undo。Undo 失败使 World 进入 `Faulted`，保留诊断快照，禁止继续推进。外部副作用只发 Outbox，在逻辑提交之后执行。
+
+## ADR-007 · Rule AST
+
+Condition AST 仅允许已登记类型节点（Boolean/Integer/Fixed/Enum/ObjectRef/Tag/Vector 等）；禁止任意 C# 表达式、反射、递归引用和无界枚举。每个节点提供输入类型、输出类型、依赖键、静态成本。定义编译时校验 Action/Target/Trigger 引用、依赖环、扇出与预算。默认触发时捕获 TargetSnapshot；需要执行时重新解析必须明示。
+
+## ADR-008 · 数值类型（Proposed）
+
+候选 A `Q32.32`：确定性强、运算可控，但乘除需要宽位中间值，量程有限；候选 B `double`：性能与易用性较好，但跨平台细节与回放位级一致性较弱；候选 C 分属性混用：灵活但增加互操作成本。推荐首版权威 Gameplay 使用 Q32.32；Spatial/大范围 Field 可单独声明量化；只读分析允许 double。原型须测试乘除溢出、SIMD 吞吐、序列化和误差。首版公共契约直接使用独立 `Fixed64` 类型；不引入未定义的 `IFixedNumber`/万能数值接口，也不把 `decimal` 或 `double` 暗含为权威 API 契约。ADR 定版前，Fixed64 的 Q32.32 量程、溢出策略、SIMD/批量吞吐和序列化误差仍须通过原型验证。
+
+## ADR-009 · RNG（Proposed）
+
+推荐 xoshiro256** v1；初始状态由 SplitMix64 以 World Seed + Owner StableId + StreamName + StreamVersion 派生，保证状态不全零。状态 DTO 为四个 UInt64 和 UInt64 DrawCount。禁止 System.Random 参与权威状态。PoC 需测试已知向量、统计基本质量、恢复后序列一致、不同 Stream 相互隔离。若选择替代算法，AlgorithmId 与 Version 必须随存档保存，并提供历史实现以兼容旧档。
+
+## ADR-010 · 序列化编码
+
+首版 DTO 使用 System.Text.Json Source Generation（禁止以 CLR 类型名作为 Schema ID）；保存包外层有 manifest、chunk table、checksum。JSON 方便审查与迁移；若吞吐/体积不达标，二进制 codec 仍必须保持相同 Schema DTO 协议，编码替换不改变领域 API。
+
+## OPEN 决策审批要求
+
+OPEN 项必须由技术负责人记录：决策人、目标平台、业务约束、候选实测、兼容影响、决定日期和 ADR 状态。未决的项目不得被编码模型偷偷选定。任务执行只采用推荐基线，不实现 OPEN 候选的多个分支。
+
+## ADR-011 · ECS / Entity Store 后端（Open）
+
+**问题与影响范围**：实体布局直接影响 100k/500k 负载、组件查询、结构变更、确定性排序、AOT 和存档边界；但任何第三方 ECS 类型泄漏到公共 API 都会锁死后端。
+
+| 候选 | 优点 | 缺点/风险 | 影响范围 |
+|---|---|---|---|
+| A. 首版自有 SoA/Sparse Set | 无第三方依赖；数据布局和序列化边界可控；易做 deterministic contract | 自行承担 archetype/查询/结构变更/内存优化；中长期维护成本 | Storage.Soa、性能、开发成本 |
+| B. Friflo/Arch 等现成 ECS Adapter | 快速获得查询和 archetype 能力；少写底层代码 | API/版本/许可证/AOT 行为需核验；扩展与调试约束；供应商性能模型影响集成 | Adapter、包升级、跨平台/AOT |
+| C. 混合：公开 IEntityStore，内部按领域/规模选择 SoA 或 ECS | 允许逐块替换和垂直优化 | 双实现测试矩阵更大；必须防止后端语义差异 | Storage、CI、基准复杂度 |
+
+**推荐**：首版用最小自有 SoA/Sparse Set 满足 Contract Suite；并行建立 B 的 PoC，但未通过基准、授权和 AOT 门禁不切换。最终无论选项如何，`IEntityStore`、实体结构变化屏障和显式 Snapshot DTO 不变。**任务影响**：STORE-001、BENCH-001；不阻塞其他模块按 API 开发。
+
+## ADR-012 · Mod 脚本后端（Open）
+
+**问题与影响范围**：执行器决定不可信 Mod 是否能接触文件、网络、反射、宿主进程和权威状态，也影响平台支持、性能、调试和热重载。
+
+| 候选 | 优点 | 缺点/风险 | 影响范围 |
+|---|---|---|---|
+| A. 只开放 L0/L1 声明式规则 | 权限面最小；最容易静态验证、预算和跨平台确定性 | 灵活度低，复杂行为需要宿主注册 Action/Processor | Mods/Rules；首版功能边界 |
+| B. Wasm/WASI 沙箱 | 有明确线性内存/导入能力边界；便于指令预算和多平台执行 | Runtime、WASI 能力、GC/字符串桥接、调试和 Determinism 仍需验证 | 新 Runtime、工具链、安全测试 |
+| C. Lua/自定义 VM 嵌入 | 生态或脚本体验好；宿主集成灵活 | VM 安全、GC、指令计量、浮点与平台行为需自行定义 | Mod Runtime、测试和维护 |
+| D. 进程外脚本服务 | OS 进程隔离强 | IPC 延迟、异步结果进入未来 Tick、部署复杂 | Host、Command ingress、版本协议 |
+| E. 可信 .NET Assembly | 原生性能和 API 能力完整 | 进程内任意代码，不能视作不可信沙箱；卸载/依赖冲突复杂 | L3 宿主信任流程 |
+
+**推荐**：首版只实现 A；L2 候选优先评估 B，未通过安全审计前禁用。C/D 只有在产品脚本体验或隔离需求足以支撑专用运维成本时再评估。E 必须被视为宿主信任的进程内代码。**任务影响**：MOD-001/002/003；首版不阻塞 L0/L1。
+
+## ADR-013 · 确定性等级（Open）
+
+| 候选 | 定义 | 优点 | 代价/影响 |
+|---|---|---|---|
+| A. LocalDeterministic | 同一 OS/架构/Runtime build/内容/输入/seed/RNG 状态内，重复运行与 worker 数变化逻辑一致 | 可验证范围清晰；适合回放、存档续跑和测试 | 不承诺 CPU/OS/Runtime 之间位级一致；浮点或库算法必须列入 DeterminismProfile |
+| B. CrossPlatformBitwise | 指定支持矩阵内跨 CPU/OS/Runtime 产生完全相同状态 hash | 强 replay/lockstep 能力 | 需要全面定点化、固定算法/序列化、禁止平台差异 API；成本高，第三方算法也需严格审核 |
+| C. SemanticDeterministic | 关键离散决策相同，数值结果允许明确误差 | 某些物理/数值后端更容易接入 | 难以定义跨领域可接受误差；不适合通用权威存档等价 |
+
+**推荐**：首版承诺 A；所有测试固定 `DeterminismProfile` 并记录运行环境。B 作为单独产品能力，只有目标平台、数值库和第三方依赖全矩阵实测后才对外承诺。C 只允许被明确标注为近似、非权威或可回退的子系统使用。**任务影响**：CORE-005、TEST-001、BENCH-001、Persistence metadata。
+
+## ADR-014 · 网络同步与回滚（Open）
+
+| 候选 | 优点 | 缺点/风险 | 影响范围 |
+|---|---|---|---|
+| A. 无网络同步协议；只保留有序 ExternalCommand/InputLog | 首版范围最小；可独立开发无头模拟和本地回放 | 不适合跨机 lockstep/预测回滚 | Host ingress、command journal |
+| B. Lockstep 输入同步 | 网络权威状态简单；输入日志可重放 | 延迟受慢客户端影响；必须强跨平台确定性和一致内容版本 | 网络层、ADR-013 B |
+| C. Rollback/重新模拟 | 支持预测和延迟隐藏 | 需要频繁快照/增量、输入确认、外部副作用隔离、时间/任务回滚语义 | Persistence、Outbox、所有领域 |
+| D. Server authoritative + snapshot replication | 玩法容错和跨平台更现实 | 需要复制模型/冲突规则；并非确定性 lockstep | 网络协议与 Host Adapter |
+
+**推荐**：首版采用 A，不声称支持 lockstep 或 rollback netcode；保留 InputLog、CommandJournal、SnapshotGeneration、Outbox 的版本化扩展点。网络同步作为独立 ADR 和 Integration，不得将其提前塞进 Core。**任务影响**：HOST-001、PERSIST-002/003、未来网络项目；不阻塞首版。
+
+## ADR-015 · Schema 兼容窗口（Proposed）
+
+| 候选 | 兼容策略 | 优点 | 缺点/风险 |
+|---|---|---|---|
+| A. 当前版本 + 上一个 minor | 连续 `n→n+1` migration；更早版本由显式离线升级包转接 | 测试矩阵可控，能覆盖正常滚动升级 | 很老档需用户/工具链先升级 |
+| B. 所有历史版本直接支持 | 用户体验最好 | migration 链长期维护，fixture 和测试数量持续增长 | 维护成本与组合风险高 |
+| C. 只支持最新版本 | 实现最简单 | 旧档迁移/恢复体验差，容易丢历史数据 | 不适合长期运营模拟游戏 |
+
+**推荐**：A。当前 + 上一个 minor 必须被自动化兼容测试覆盖；跨 major 提供显式 Migration Package，先备份原档、在 Staging World 升级、验证后原子替换。**任务影响**：PERSIST-004、发布流程；在 schema 迁移框架实现前可按此基线编码。
+
+## ADR-016 · .NET 宿主、裁剪与 AOT（Open）
+
+| 候选 | 优点 | 缺点/风险 | 影响范围 |
+|---|---|---|---|
+| A. `net10.0` 单 TFM，先支持 Headless .NET Host | BCL/语言能力完整；可优先落实无头 Runtime 和 Source Generator | Unity/旧引擎/旧平台不能直接托管；AOT 兼容未经证明 | Core、Codec、Host |
+| B. `netstandard2.1` 基线 | 宿主覆盖更广 | 语言/BCL 可用功能受限；Int128/现代 SourceGen 等实现需要适配或替代 | Abstractions、数值实现、Codec |
+| C. `net10.0` + 后续多目标 TFM | 先建立现代实现，之后按宿主矩阵加目标 | 可能出现条件编译和不同实现路径；必须保持 Contract Tests 一致 | 所有程序集和 CI |
+| D. 特定引擎版本专用 Runtime Fork | 可以针对引擎约束优化 | 分叉维护成本高，容易与主线契约漂移 | Engine Adapter、发布矩阵 |
+
+**推荐**：首版 `net10.0` + Headless，SDK 固定 `10.0.405`；在目标游戏引擎/平台明确后先做 Adapter/兼容 PoC，再决定是否多目标。选 .NET 10 是因为它是仍在支持期的 LTS（截至 2026-12-15 支持至 2028-11-14）；.NET 11 虽为当前最新 STS，但首版不追逐 STS。SDK 10.0.405 于 2026-12-08 发布并提供 C# 14.0。序列化使用 Source Generation，避免依赖运行时反射扫描；`NativeAOT`、trim、Unity IL2CPP 均在矩阵通过前不对外承诺。官方核验：[.NET 支持策略](https://dotnet.microsoft.com/en-us/platform/support/policy)、[.NET 10 下载与 SDK 版本](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)。**任务影响**：BOOT-001、Persistence、Host；目标宿主必须在产品级 Alpha 前确定。
+
+## ADR-017 · Spatial 数值与量化（Proposed）
+
+| 候选 | 优点 | 缺点/风险 | 影响范围 |
+|---|---|---|---|
+| A. `SpatialFrame` + 整数量化坐标（Int64） | 量纲/精度显式；距离平方可用 Int128/UInt128；稳定排序 | 需明确 frame scale、坐标范围和转换策略 | Spatial、Projectile、Field、地图导入 |
+| B. 全局 Q32.32 坐标 | 与 Attribute/Gameplay 数值统一 | 大世界范围与精度存在折衷；平方距离仍需更宽中间值 | Spatial API、寻路/碰撞 |
+| C. `double` 坐标 | 使用方便；生态和物理工具成熟 | 跨平台位级确定性弱；量化边界和 tie-break 容易不明确 | Spatial、Collision、Replay |
+
+**推荐**：A。每个 `SpatialFrame` 声明单位、轴向、原点、量化 scale；逻辑坐标使用 Int64，差值 Int128，距离平方 UInt128。可视化/非权威投影才转 double。PoC 必须验证大地图边界、半径过滤和最近 N 排序。**任务影响**：SPAT-001、PROJ-001、AGRI-001、BENCH-001。
+
+## ADR-018 · Partition 并行（Open）
+
+| 候选 | 优点 | 缺点/风险 | 影响范围 |
+|---|---|---|---|
+| A. 全 World 单逻辑写者（首版） | 最易证明事务/关系/事件/规则确定性；调试和存档简单 | 高规模时提交点可能成为瓶颈 | Runtime、Scheduler、CommitCoordinator |
+| B. 单进程多 Partition，每区一个逻辑写者 | 利用 CPU 核心；大地图可分区局部更新 | 跨区事务、边界查询、事件传递、快照一致性复杂 | Partition Scheduler、Mailbox、Field/Spatial、Persistence |
+| C. 多进程/多机分区 | 横向扩容 | 网络分区、共识/消息重复、时钟和补偿语义显著增加 | 分布式运行时及专用协议 |
+
+**推荐**：首版 A；后续若 profiling 证明瓶颈，先做 B 的单进程 PoC：固定 partition id、跨区有序 mailbox、固定交换屏障和单一快照 generation。C 不属于当前架构承诺。**任务影响**：SCHED/Runtime 的未来扩展、SPAT/FIELD、PERSIST；不允许编码任务自行引入多写者。
+
+
+## ADR-023 · Calendar 与 Agriculture 程序集隔离（Accepted）
+
+**背景**：端到端季节结算需要让 Calendar 的季节边界事实唤醒 Agriculture，但架构规定 Domain Module 不得直接形成互相引用。若 Agriculture 的公开命令参数直接使用 `CalendarId`、`SeasonId` 或 Calendar DTO，将迫使 Agriculture 引用 `Gsr.Domains.CalendarWeather`，破坏程序集无环边界。
+
+**决策**：Calendar 在提交季节边界后只发布版本化 `SeasonStarted` 事实。`Gsr.Integrations.CombatAgriculture`（或后续拆分出的 `Gsr.Integrations.CalendarAgriculture`）提供 `SeasonStartedAgricultureHandler`，将事件字段映射为农业公开的 `ProcessCropSeasonCommand(CalendarKey, SeasonKey, SeasonOrdinal)`。农业侧只接受稳定、命名空间化的键与序号，不引用 Calendar 类型。重复事件通过 `EventId + CalendarKey + SeasonOrdinal` 派生的幂等键去重。
+
+**影响**：`Gsr.Domains.Agriculture` 不引用 `Gsr.Domains.CalendarWeather`；`AGRI-002` 不依赖 `CAL-001`，只负责消费农业命令；`INTEG-001` 依赖 `CAL-001` 并负责桥接及跨域测试。此契约不可由编码任务改变。

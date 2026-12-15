@@ -92,23 +92,32 @@ public static class FixedMath
 
     private static Int128 ApplyRounding(Int128 quotient, Int128 remainder, Int128 divisor, FixedRoundingMode mode)
     {
-        if (remainder == 0 || mode == FixedRoundingMode.TowardZero)
+        switch (mode)
         {
-            return quotient;
-        }
+            case FixedRoundingMode.TowardZero:
+                return quotient;
+            case FixedRoundingMode.Floor:
+                return remainder != 0 && IsNegativeFraction(remainder, divisor) ? quotient - 1 : quotient;
+            case FixedRoundingMode.Ceiling:
+                return remainder != 0 && !IsNegativeFraction(remainder, divisor) ? quotient + 1 : quotient;
+            case FixedRoundingMode.ToEven:
+                if (remainder == 0)
+                {
+                    return quotient;
+                }
 
-        bool negative = (remainder > 0) != (divisor > 0);
-        Int128 twiceRemainder = Int128.Abs(remainder) * 2;
-        Int128 absoluteDivisor = Int128.Abs(divisor);
-        return mode switch
-        {
-            FixedRoundingMode.Floor => negative ? quotient - 1 : quotient,
-            FixedRoundingMode.Ceiling => negative ? quotient : quotient + 1,
-            FixedRoundingMode.ToEven => twiceRemainder > absoluteDivisor ||
-                (twiceRemainder == absoluteDivisor && (quotient & 1) != 0)
-                    ? quotient + (negative ? -1 : 1)
-                    : quotient,
-            _ => throw new ArgumentOutOfRangeException(nameof(mode)),
-        };
+                bool negative = IsNegativeFraction(remainder, divisor);
+                Int128 twiceRemainder = Int128.Abs(remainder) * 2;
+                Int128 absoluteDivisor = Int128.Abs(divisor);
+                return twiceRemainder > absoluteDivisor ||
+                    (twiceRemainder == absoluteDivisor && (quotient & 1) != 0)
+                        ? quotient + (negative ? -1 : 1)
+                        : quotient;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(mode), mode, "Undefined Fixed64 rounding mode.");
+        }
     }
+
+    private static bool IsNegativeFraction(Int128 remainder, Int128 divisor)
+        => (remainder > 0) != (divisor > 0);
 }

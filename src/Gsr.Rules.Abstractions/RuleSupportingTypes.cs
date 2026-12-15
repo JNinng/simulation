@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Gsr.Abstractions.Commands;
 using Gsr.Abstractions.Identity;
 using Gsr.Abstractions.Messages;
 using Gsr.Abstractions.Numerics;
@@ -262,6 +263,30 @@ public interface IRuleQueryContext
         string namespacedFieldId,
         RuleValueType expectedType);
 }
+
+/// <summary>Evaluation window and read context supplied by the rule runtime to one evaluate call.</summary>
+public sealed record RuleEvaluationContext(
+    WorldId WorldId,
+    long SimulationTick,
+    IRuleQueryContext Query,
+    CausalityId Causality,
+    int RemainingInstructions);
+
+/// <summary>API-RULE-003 rule evaluator contract: validation, condition, targets, actions, batch and lifecycle.</summary>
+public interface IRuleEvaluator
+{
+    RuleEvaluationResult Evaluate(
+        StableId instanceId,
+        in RuleWakeup wakeup,
+        in RuleEvaluationContext context);
+}
+
+/// <summary>Typed evaluation outcome with executable flag, produced commands, diagnostics, and error code.</summary>
+public sealed record RuleEvaluationResult(
+    bool Executable,
+    IReadOnlyList<ICommand> Commands,
+    IReadOnlyList<RuleDiagnostic> Diagnostics,
+    ErrorCode ErrorCode);
 
 /// <summary>Compiled immutable plan with static dependency set, cost estimate, and stable plan hash.</summary>
 public sealed record CompiledRulePlan(

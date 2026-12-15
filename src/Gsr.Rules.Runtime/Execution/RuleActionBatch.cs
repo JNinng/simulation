@@ -1,0 +1,958 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using Gsr.Abstractions.Commands;
+using Gsr.Abstractions.Identity;
+using Gsr.Abstractions.Lifecycle;
+using Gsr.Abstractions.Messages;
+using Gsr.Abstractions.Results;
+using Gsr.Abstractions.Serialization;
+using Gsr.Rules.Abstractions;
+using Gsr.Runtime.Commands;
+using Gsr.Scheduling.Contracts;
+
+namespace Gsr.Rules.Runtime.Execution;
+
+/// <summary>Stable diagnostic codes emitted by rule evaluation, action planning, and action batch validation.</summary>
+public static class RuleExecutionDiagnosticCodes
+{
+    public const string InstanceIdInvalid = "RULE_INSTANCE_ID_INVALID";
+    public const string WakeupNull = "RULE_WAKEUP_NULL";
+    public const string ContextNull = "RULE_CONTEXT_NULL";
+    public const string SignalNull = "RULE_SIGNAL_NULL";
+    public const string QueryContextNull = "RULE_QUERY_CONTEXT_NULL";
+    public const string WorldInvalid = "RULE_WORLD_INVALID";
+    public const string RemainingInstructionsInvalid = "RULE_REMAINING_INSTRUCTIONS_INVALID";
+    public const string WakeupInstanceMismatch = "RULE_WAKEUP_INSTANCE_MISMATCH";
+    public const string InstanceNotFound = "RULE_INSTANCE_NOT_FOUND";
+    public const string InstanceNotActive = "RULE_INSTANCE_NOT_ACTIVE";
+    public const string InstanceSuspended = "RULE_INSTANCE_SUSPENDED";
+    public const string InstanceCompleted = "RULE_INSTANCE_COMPLETED";
+    public const string InstanceExpired = "RULE_INSTANCE_EXPIRED";
+    public const string InstanceFaulted = "RULE_INSTANCE_FAULTED";
+    public const string InstanceRetiring = "RULE_INSTANCE_RETIRING";
+    public const string InstanceRemoved = "RULE_INSTANCE_REMOVED";
+    public const string PlanNotFound = "RULE_PLAN_NOT_FOUND";
+    public const string PlanLookupFailed = "RULE_PLAN_LOOKUP_FAILED";
+    public const string DefinitionStale = "RULE_DEFINITION_STALE";
+    public const string PlanHashInvalid = "RULE_PLAN_HASH_INVALID";
+    public const string ScopePolicyMismatch = "RULE_SCOPE_POLICY_MISMATCH";
+    public const string ScopeWorldMismatch = "RULE_SCOPE_WORLD_MISMATCH";
+    public const string ScopeInvalid = "RULE_SCOPE_INVALID";
+    public const string TriggerSignalMismatch = "RULE_TRIGGER_SIGNAL_MISMATCH";
+    public const string TriggerPlanMissing = "RULE_TRIGGER_PLAN_MISSING";
+    public const string CausalityMismatch = "RULE_CAUSALITY_MISMATCH";
+    public const string CausalityDepthUnavailable = "RULE_CAUSALITY_DEPTH_UNAVAILABLE";
+    public const string CausalDepthExceeded = "RULE_CAUSAL_DEPTH_EXCEEDED";
+    public const string TimeDomainUnavailable = "RULE_TIME_DOMAIN_UNAVAILABLE";
+    public const string TimeProviderFailed = "RULE_TIME_PROVIDER_FAILED";
+    public const string DurationOverflow = "RULE_DURATION_OVERFLOW";
+    public const string CooldownActive = "RULE_COOLDOWN_ACTIVE";
+    public const string NotDue = "RULE_NOT_DUE";
+    public const string MaxActivationsReached = "RULE_MAX_ACTIVATIONS_REACHED";
+    public const string ActivationWindowBudgetExceeded = "RULE_ACTIVATION_WINDOW_BUDGET_EXCEEDED";
+    public const string ConditionFalse = "RULE_CONDITION_FALSE";
+    public const string ConditionNodeNull = "RULE_CONDITION_NODE_NULL";
+    public const string ConditionUnknownNode = "RULE_CONDITION_UNKNOWN_NODE";
+    public const string ConditionInvalidLogical = "RULE_CONDITION_INVALID_LOGICAL";
+    public const string ConditionLogicalTypeMismatch = "RULE_CONDITION_LOGICAL_TYPE_MISMATCH";
+    public const string ConditionCompareTypeMismatch = "RULE_CONDITION_COMPARE_TYPE_MISMATCH";
+    public const string ConditionCompareOperatorUnsupported = "RULE_CONDITION_COMPARE_OPERATOR_UNSUPPORTED";
+    public const string ConditionCompareInvalidOperator = "RULE_CONDITION_COMPARE_INVALID_OPERATOR";
+    public const string ConditionInvalidConstant = "RULE_CONDITION_INVALID_CONSTANT";
+    public const string ConditionBindingMissing = "RULE_CONDITION_BINDING_MISSING";
+    public const string ConditionBindingInvalid = "RULE_CONDITION_BINDING_INVALID";
+    public const string ConditionBindingWorldMismatch = "RULE_CONDITION_BINDING_WORLD_MISMATCH";
+    public const string ConditionAttributeQueryFailed = "RULE_CONDITION_ATTRIBUTE_QUERY_FAILED";
+    public const string ConditionFieldQueryFailed = "RULE_CONDITION_FIELD_QUERY_FAILED";
+    public const string ConditionRelationQueryFailed = "RULE_CONDITION_RELATION_QUERY_FAILED";
+    public const string ConditionTagQueryFailed = "RULE_CONDITION_TAG_QUERY_FAILED";
+    public const string ConditionTriggerFieldNotFound = "RULE_CONDITION_TRIGGER_FIELD_NOT_FOUND";
+    public const string ConditionTriggerFieldSchemaMismatch = "RULE_CONDITION_TRIGGER_FIELD_SCHEMA_MISMATCH";
+    public const string ConditionTriggerFieldInvalid = "RULE_CONDITION_TRIGGER_FIELD_INVALID";
+    public const string ConditionTriggerFieldReadFailed = "RULE_CONDITION_TRIGGER_FIELD_READ_FAILED";
+    public const string ConditionTriggerFieldTypeMismatch = "RULE_CONDITION_TRIGGER_FIELD_TYPE_MISMATCH";
+    public const string InstructionBudgetExceeded = "RULE_INSTRUCTION_BUDGET_EXCEEDED";
+    public const string TargetBindingModeMismatch = "RULE_TARGET_BINDING_MODE_MISMATCH";
+    public const string TargetResolutionFailed = "RULE_TARGET_RESOLUTION_FAILED";
+    public const string TargetBudgetExceeded = "RULE_TARGET_BUDGET_EXCEEDED";
+    public const string NoTargets = "RULE_NO_TARGETS";
+    public const string ActionNull = "RULE_ACTION_NULL";
+    public const string ActionsEmpty = "RULE_ACTIONS_EMPTY";
+    public const string ActionSchemaNotRegistered = "RULE_ACTION_SCHEMA_NOT_REGISTERED";
+    public const string ActionProviderNotRegistered = "RULE_ACTION_PROVIDER_NOT_REGISTERED";
+    public const string ActionProviderFailed = "RULE_ACTION_PROVIDER_FAILED";
+    public const string ActionProviderException = "RULE_ACTION_PROVIDER_EXCEPTION";
+    public const string ActionProviderInvalidOutput = "RULE_ACTION_PROVIDER_INVALID_OUTPUT";
+    public const string ActionCommandBudgetExceeded = "RULE_ACTION_COMMAND_BUDGET_EXCEEDED";
+    public const string ActionBindingValidationFailed = "RULE_ACTION_BINDING_VALIDATION_FAILED";
+    public const string ActionBindingParameterIdInvalid = "RULE_ACTION_BINDING_PARAMETER_ID_INVALID";
+    public const string ActionBindingDuplicate = "RULE_ACTION_BINDING_DUPLICATE";
+    public const string ActionBindingParameterUnknown = "RULE_ACTION_BINDING_PARAMETER_UNKNOWN";
+    public const string ActionBindingTypeMismatch = "RULE_ACTION_BINDING_TYPE_MISMATCH";
+    public const string ActionBindingRequiredMissing = "RULE_ACTION_BINDING_REQUIRED_MISSING";
+    public const string ActionBindingLiteralInvalid = "RULE_ACTION_BINDING_LITERAL_INVALID";
+    public const string ActionBindingTriggerFieldNotFound = "RULE_ACTION_BINDING_TRIGGER_FIELD_NOT_FOUND";
+    public const string ActionBindingTriggerFieldSchemaMismatch = "RULE_ACTION_BINDING_TRIGGER_FIELD_SCHEMA_MISMATCH";
+    public const string ActionBindingTriggerFieldInvalid = "RULE_ACTION_BINDING_TRIGGER_FIELD_INVALID";
+    public const string ActionBindingTriggerFieldReadFailed = "RULE_ACTION_BINDING_TRIGGER_FIELD_READ_FAILED";
+    public const string ActionBindingTriggerFieldTypeMismatch = "RULE_ACTION_BINDING_TRIGGER_FIELD_TYPE_MISMATCH";
+    public const string ActionBindingTargetMissing = "RULE_ACTION_BINDING_TARGET_MISSING";
+    public const string ActionBindingTargetInvalid = "RULE_ACTION_BINDING_TARGET_INVALID";
+    public const string ActionBindingWorldMismatch = "RULE_ACTION_BINDING_WORLD_MISMATCH";
+    public const string ActionBindingAliveQueryFailed = "RULE_ACTION_BINDING_ALIVE_QUERY_FAILED";
+    public const string ActionBindingObjectNotAlive = "RULE_ACTION_BINDING_OBJECT_NOT_ALIVE";
+    public const string ActionBindingUnknown = "RULE_ACTION_BINDING_UNKNOWN";
+    public const string ActionInvalidArgument = "RULE_ACTION_INVALID_ARGUMENT";
+    public const string BatchNull = "RULE_BATCH_NULL";
+    public const string BatchInstanceNull = "RULE_BATCH_INSTANCE_NULL";
+    public const string BatchPlanNull = "RULE_BATCH_PLAN_NULL";
+    public const string BatchInstanceMismatch = "RULE_BATCH_INSTANCE_MISMATCH";
+    public const string BatchDefinitionHashMismatch = "RULE_BATCH_DEFINITION_HASH_MISMATCH";
+    public const string BatchInstanceVersionMismatch = "RULE_BATCH_INSTANCE_VERSION_MISMATCH";
+    public const string BatchCausalityMismatch = "RULE_BATCH_CAUSALITY_MISMATCH";
+    public const string BatchCausalDepthExceeded = "RULE_BATCH_CAUSAL_DEPTH_EXCEEDED";
+    public const string BatchCommandBudgetExceeded = "RULE_BATCH_COMMAND_BUDGET_EXCEEDED";
+    public const string BatchEventBudgetExceeded = "RULE_BATCH_EVENT_BUDGET_EXCEEDED";
+    public const string BatchCommandsInvalid = "RULE_BATCH_COMMANDS_INVALID";
+    public const string BatchCommandSourcesInvalid = "RULE_BATCH_COMMAND_SOURCES_INVALID";
+    public const string BatchResourceIntentsInvalid = "RULE_BATCH_RESOURCE_INTENTS_INVALID";
+    public const string BatchTickInvalid = "RULE_BATCH_TICK_INVALID";
+    public const string CommitFailed = "RULE_COMMIT_FAILED";
+    public const string CommitRejected = "RULE_COMMIT_REJECTED";
+    public const string CommandRejected = "RULE_COMMAND_REJECTED";
+    public const string CommitCoreInvariantViolation = "RULE_COMMIT_CORE_INVARIANT_VIOLATION";
+    public const string EventBudgetExceeded = "RULE_EVENT_BUDGET_EXCEEDED";
+    public const string ConcurrencyConflict = "RULE_INSTANCE_CONCURRENCY_CONFLICT";
+    public const string FaultStatePersistFailed = "RULE_FAULT_STATE_PERSIST_FAILED";
+    public const string OwnedResourceCleanupFailed = "RULE_OWNED_RESOURCE_CLEANUP_FAILED";
+    public const string OwnedResourceIntentInvalid = "RULE_OWNED_RESOURCE_INTENT_INVALID";
+    public const string BatchCommittedButConflict = "RULE_BATCH_COMMITTED_INSTANCE_CONFLICT";
+    public const string ActivationCountOverflow = "RULE_ACTIVATION_COUNT_OVERFLOW";
+    public const string InstanceRecordInvalid = "RULE_INSTANCE_RECORD_INVALID";
+}
+
+/// <summary>Source action and target metadata for one command inside an action batch.</summary>
+public sealed record RuleActionCommandSource(
+    int CommandOrdinal,
+    int ActionOrdinal,
+    ActionKindId ActionKind,
+    ObjectRef Target);
+
+/// <summary>Static budget limits and consumed counts recorded on one action batch for diagnostics and tests.</summary>
+public sealed record RuleActionBatchBudget(
+    int InstructionCap,
+    int TargetCap,
+    int CommandCap,
+    int EventCap,
+    ushort CausalDepthCap,
+    int ActivationWindowCap,
+    int InstructionUsed,
+    int TargetCount,
+    int ActionCount,
+    int CommandCount,
+    int ResourceIntentCount,
+    int CausalDepth)
+{
+    public static RuleActionBatchBudget Empty { get; } = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+}
+
+/// <summary>
+/// Strongly typed immutable action batch produced by rule evaluation. It carries batch identity, rule and
+/// definition identity, the instance CAS version token, causality/depth metadata, typed commands, owned-resource
+/// intents, command sources, budget statistics, batch ordinal, and a deterministic content hash.
+/// </summary>
+public sealed record RuleActionBatch(
+    StableId BatchId,
+    StableId RuleInstanceId,
+    string DefinitionHash,
+    long ExpectedInstanceVersion,
+    CausalityId Causality,
+    EventId? ParentEvent,
+    ushort CausalDepth,
+    string IdempotencyKey,
+    int ReservedCommandBudget,
+    IReadOnlyList<ICommand> Commands,
+    IReadOnlyList<OwnedResourceIntent> ResourceIntents)
+{
+    private readonly IReadOnlyList<ICommand>? _commands =
+        Commands is null ? Array.Empty<ICommand>() : Array.AsReadOnly(Commands.ToArray());
+    private readonly IReadOnlyList<OwnedResourceIntent>? _resourceIntents =
+        ResourceIntents is null
+            ? Array.Empty<OwnedResourceIntent>()
+            : Array.AsReadOnly(ResourceIntents.ToArray());
+    private readonly IReadOnlyList<RuleActionCommandSource>? _commandSources = Array.Empty<RuleActionCommandSource>();
+
+    public IReadOnlyList<ICommand> Commands
+    {
+        get => _commands!;
+        init => _commands = value is null ? Array.Empty<ICommand>() : Array.AsReadOnly(value.ToArray());
+    }
+
+    public IReadOnlyList<OwnedResourceIntent> ResourceIntents
+    {
+        get => _resourceIntents!;
+        init => _resourceIntents = value is null
+            ? Array.Empty<OwnedResourceIntent>()
+            : Array.AsReadOnly(value.ToArray());
+    }
+
+    public IReadOnlyList<RuleActionCommandSource> CommandSources
+    {
+        get => _commandSources!;
+        init => _commandSources = value is null
+            ? Array.Empty<RuleActionCommandSource>()
+            : Array.AsReadOnly(value.ToArray());
+    }
+
+    public RuleActionBatchBudget Budget { get; init; } = RuleActionBatchBudget.Empty;
+
+    public string BatchHash { get; init; } = string.Empty;
+
+    public int BatchOrdinal { get; init; }
+
+    /// <summary>Computes the deterministic version token used as the instance CAS token in batch validation.</summary>
+    public static long ComputeInstanceVersion(RuleInstanceRecord? instance)
+    {
+        if (instance is null)
+        {
+            return 0;
+        }
+
+        Fnv1a64 hash = new();
+        hash.AddString("GSR-RULE-INSTANCE-VERSION");
+        hash.AddStableId(instance.InstanceId);
+        hash.AddString(instance.Definition.Id.Namespace);
+        hash.AddString(instance.Definition.Id.Name);
+        hash.AddInt32(instance.Definition.Version.Major);
+        hash.AddInt32(instance.Definition.Version.Minor);
+        hash.AddInt32(instance.Definition.Version.Patch);
+        hash.AddString(instance.Definition.ContentHash);
+        hash.AddByte((byte)instance.Scope.Kind);
+        hash.AddOptionalObjectRef(instance.Scope.Anchor);
+        hash.AddString(instance.Scope.ScopeKey);
+        hash.AddByte((byte)instance.State);
+        hash.AddInt64(instance.InstalledTick);
+        hash.AddOptionalTimePoint(instance.ExpiresAt);
+        hash.AddInt64(instance.LastEvaluatedTick);
+        hash.AddOptionalTimePoint(instance.NextDueTime);
+        hash.AddInt32(instance.StackCount);
+        hash.AddInt64(instance.ActivationCount);
+        hash.AddOptionalTimePoint(instance.CooldownUntil);
+        hash.AddString(instance.StateSchema.Value);
+        hash.AddInt32(instance.StateSchemaVersion);
+        hash.AddBytes(instance.StatePayload.Span);
+        hash.AddInt32(instance.OwnedResources.Count);
+        for (int index = 0; index < instance.OwnedResources.Count; index++)
+        {
+            hash.AddOwnedResourceKey(instance.OwnedResources[index]);
+        }
+
+        return unchecked((long)hash.Value);
+    }
+
+    /// <summary>Computes the deterministic SHA-256 hash of an action batch's canonical content.</summary>
+    public static string ComputeBatchHash(RuleActionBatch? batch)
+    {
+        if (batch is null)
+        {
+            return string.Empty;
+        }
+
+        CanonicalWriter writer = new();
+        writer.WriteString("GSR-RULE-ACTION-BATCH");
+        writer.WriteInt32(1);
+        writer.WriteStableId(batch.BatchId);
+        writer.WriteStableId(batch.RuleInstanceId);
+        writer.WriteString(batch.DefinitionHash);
+        writer.WriteInt64(batch.ExpectedInstanceVersion);
+        writer.WriteStableId(batch.Causality.Value);
+        writer.WriteBoolean(batch.ParentEvent.HasValue);
+        if (batch.ParentEvent is { } parentEvent)
+        {
+            writer.WriteStableId(parentEvent.Value);
+        }
+
+        writer.WriteUInt16(batch.CausalDepth);
+        writer.WriteString(batch.IdempotencyKey);
+        writer.WriteInt32(batch.ReservedCommandBudget);
+        writer.WriteInt32(batch.BatchOrdinal);
+
+        writer.WriteInt32(batch.Commands.Count);
+        for (int index = 0; index < batch.Commands.Count; index++)
+        {
+            ICommand command = batch.Commands[index];
+            if (command is null)
+            {
+                writer.WriteByte(0);
+                continue;
+            }
+
+            writer.WriteByte(1);
+            writer.WriteStableId(command.Id.Value);
+            writer.WriteString(command.Schema.Value);
+            writer.WriteInt32(command.SchemaVersion);
+            writer.WriteString(command.GetType().FullName ?? string.Empty);
+        }
+
+        writer.WriteInt32(batch.CommandSources.Count);
+        for (int index = 0; index < batch.CommandSources.Count; index++)
+        {
+            RuleActionCommandSource? source = batch.CommandSources[index];
+            if (source is null)
+            {
+                writer.WriteByte(0);
+                continue;
+            }
+
+            writer.WriteByte(1);
+            writer.WriteInt32(source.CommandOrdinal);
+            writer.WriteInt32(source.ActionOrdinal);
+            writer.WriteString(source.ActionKind.Value);
+            writer.WriteObjectRef(source.Target);
+        }
+
+        writer.WriteInt32(batch.ResourceIntents.Count);
+        for (int index = 0; index < batch.ResourceIntents.Count; index++)
+        {
+            OwnedResourceIntent? intent = batch.ResourceIntents[index];
+            if (intent is null)
+            {
+                writer.WriteByte(0);
+                continue;
+            }
+
+            writer.WriteByte(1);
+            writer.WriteByte((byte)intent.Operation);
+            writer.WriteOwnedResourceKey(intent.Key);
+        }
+
+        writer.WriteInt32(batch.Budget.InstructionCap);
+        writer.WriteInt32(batch.Budget.TargetCap);
+        writer.WriteInt32(batch.Budget.CommandCap);
+        writer.WriteInt32(batch.Budget.EventCap);
+        writer.WriteUInt16(batch.Budget.CausalDepthCap);
+        writer.WriteInt32(batch.Budget.ActivationWindowCap);
+        writer.WriteInt32(batch.Budget.InstructionUsed);
+        writer.WriteInt32(batch.Budget.TargetCount);
+        writer.WriteInt32(batch.Budget.ActionCount);
+        writer.WriteInt32(batch.Budget.CommandCount);
+        writer.WriteInt32(batch.Budget.ResourceIntentCount);
+        writer.WriteInt32(batch.Budget.CausalDepth);
+
+        byte[] digest = SHA256.HashData(writer.ToArray());
+        return "sha256:" + Convert.ToHexString(digest).ToLowerInvariant();
+    }
+
+    private struct Fnv1a64
+    {
+        public ulong Value { get; private set; }
+
+        public Fnv1a64()
+        {
+            Value = 14695981039346656037UL;
+        }
+
+        public void AddByte(byte value)
+        {
+            Value ^= value;
+            Value *= 1099511628211UL;
+        }
+
+        public void AddInt32(int value)
+        {
+            Span<byte> buffer = stackalloc byte[sizeof(int)];
+            BinaryPrimitives.WriteInt32LittleEndian(buffer, value);
+            for (int index = 0; index < buffer.Length; index++)
+            {
+                AddByte(buffer[index]);
+            }
+        }
+
+        public void AddInt64(long value)
+        {
+            Span<byte> buffer = stackalloc byte[sizeof(long)];
+            BinaryPrimitives.WriteInt64LittleEndian(buffer, value);
+            for (int index = 0; index < buffer.Length; index++)
+            {
+                AddByte(buffer[index]);
+            }
+        }
+
+        public void AddUInt64(ulong value)
+        {
+            Span<byte> buffer = stackalloc byte[sizeof(ulong)];
+            BinaryPrimitives.WriteUInt64LittleEndian(buffer, value);
+            for (int index = 0; index < buffer.Length; index++)
+            {
+                AddByte(buffer[index]);
+            }
+        }
+
+        public void AddString(string? value)
+        {
+            if (value is null)
+            {
+                AddByte(0);
+                return;
+            }
+
+            AddByte(1);
+            byte[] bytes = Encoding.UTF8.GetBytes(value);
+            AddInt32(bytes.Length);
+            for (int index = 0; index < bytes.Length; index++)
+            {
+                AddByte(bytes[index]);
+            }
+        }
+
+        public void AddBytes(ReadOnlySpan<byte> bytes)
+        {
+            AddInt32(bytes.Length);
+            for (int index = 0; index < bytes.Length; index++)
+            {
+                AddByte(bytes[index]);
+            }
+        }
+
+        public void AddStableId(StableId id)
+        {
+            AddUInt64(id.High);
+            AddUInt64(id.Low);
+        }
+
+        public void AddOptionalTimePoint(TimePoint? point)
+        {
+            AddByte(point.HasValue ? (byte)1 : (byte)0);
+            if (point is { } value)
+            {
+                AddString(value.Domain.Value);
+                AddInt64(value.Units);
+            }
+        }
+
+        public void AddOptionalObjectRef(ObjectRef? reference)
+        {
+            AddByte(reference.HasValue ? (byte)1 : (byte)0);
+            if (reference is { } value)
+            {
+                AddUInt64(value.World.High);
+                AddUInt64(value.World.Low);
+                AddString(value.Kind.Value);
+                AddStableId(value.Id);
+            }
+        }
+
+        public void AddOwnedResourceKey(OwnedResourceKey key)
+        {
+            AddStableId(key.OwnerInstanceId);
+            AddString(key.ResourceKindId);
+            AddStableId(key.ResourceId);
+        }
+    }
+
+    private sealed class CanonicalWriter
+    {
+        private readonly List<byte> _bytes = new();
+
+        public void WriteByte(byte value) => _bytes.Add(value);
+
+        public void WriteBoolean(bool value) => _bytes.Add(value ? (byte)1 : (byte)0);
+
+        public void WriteInt32(int value)
+        {
+            Span<byte> buffer = stackalloc byte[sizeof(int)];
+            BinaryPrimitives.WriteInt32LittleEndian(buffer, value);
+            Append(buffer);
+        }
+
+        public void WriteUInt16(ushort value)
+        {
+            Span<byte> buffer = stackalloc byte[sizeof(ushort)];
+            BinaryPrimitives.WriteUInt16LittleEndian(buffer, value);
+            Append(buffer);
+        }
+
+        public void WriteInt64(long value)
+        {
+            Span<byte> buffer = stackalloc byte[sizeof(long)];
+            BinaryPrimitives.WriteInt64LittleEndian(buffer, value);
+            Append(buffer);
+        }
+
+        public void WriteString(string? value)
+        {
+            if (value is null)
+            {
+                _bytes.Add(0);
+                return;
+            }
+
+            _bytes.Add(1);
+            byte[] encoded = Encoding.UTF8.GetBytes(value);
+            WriteInt32(encoded.Length);
+            Append(encoded);
+        }
+
+        public void WriteStableId(StableId id)
+        {
+            WriteInt64(unchecked((long)id.High));
+            WriteInt64(unchecked((long)id.Low));
+        }
+
+        public void WriteObjectRef(ObjectRef reference)
+        {
+            WriteStableId(new StableId(reference.World.High, reference.World.Low));
+            WriteString(reference.Kind.Value);
+            WriteStableId(reference.Id);
+        }
+
+        public void WriteOwnedResourceKey(OwnedResourceKey key)
+        {
+            WriteStableId(key.OwnerInstanceId);
+            WriteString(key.ResourceKindId);
+            WriteStableId(key.ResourceId);
+        }
+
+        public byte[] ToArray() => _bytes.ToArray();
+
+        private void Append(ReadOnlySpan<byte> value)
+        {
+            for (int index = 0; index < value.Length; index++)
+            {
+                _bytes.Add(value[index]);
+            }
+        }
+    }
+}
+
+/// <summary>Outcome of one action batch commit attempt, including per-command results and committed resources.</summary>
+public sealed record RuleActionBatchResult(
+    bool Committed,
+    ErrorCode ErrorCode,
+    string? Reason,
+    IReadOnlyList<CommandResult> CommandResults,
+    IReadOnlyList<OwnedResourceKey> CommittedOwnedResources)
+{
+    public int EventCount { get; init; }
+
+    public IReadOnlyList<RuleDiagnostic> Diagnostics { get; init; } =
+        Array.AsReadOnly(Array.Empty<RuleDiagnostic>());
+}
+
+/// <summary>Strongly typed commit port for one action batch.</summary>
+public interface IRuleActionBatchCommitter
+{
+    RuleActionBatchResult Commit(RuleActionBatch batch, long tick);
+}
+
+/// <summary>
+/// Default action batch committer that feeds typed commands through a single <see cref="IntentBuffer"/> into the
+/// world's <see cref="ICommitCoordinator"/>. Admission validation and budget checks complete before the
+/// coordinator is called; all per-command results are returned to the caller for diagnostics.
+/// </summary>
+public sealed class RuleActionBatchCommitter : IRuleActionBatchCommitter
+{
+    public const string DefaultProcessorId = "gsr.rules";
+
+    private readonly ICommitCoordinator _coordinator;
+    private readonly string _processorId;
+    private readonly int _partitionId;
+
+    public RuleActionBatchCommitter(
+        ICommitCoordinator coordinator,
+        string processorId = DefaultProcessorId,
+        int partitionId = 0)
+    {
+        _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
+        if (string.IsNullOrWhiteSpace(processorId))
+        {
+            throw new ArgumentException("Processor identifier must not be empty.", nameof(processorId));
+        }
+
+        if (partitionId < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(partitionId), "Partition identifier must be non-negative.");
+        }
+
+        _processorId = processorId;
+        _partitionId = partitionId;
+    }
+
+    public RuleActionBatchResult Commit(RuleActionBatch batch, long tick)
+    {
+        if (batch is null)
+        {
+            return Failure(ErrorCode.InvalidArgument, "Action batch is null.", RuleExecutionDiagnosticCodes.BatchNull);
+        }
+
+        if (tick < 0)
+        {
+            return Failure(
+                ErrorCode.ValidationFailed,
+                "Commit tick must be non-negative.",
+                RuleExecutionDiagnosticCodes.BatchTickInvalid);
+        }
+
+        if (batch.ReservedCommandBudget < 0)
+        {
+            return Failure(
+                ErrorCode.ValidationFailed,
+                "Action batch reserved command budget is negative.",
+                RuleExecutionDiagnosticCodes.BatchCommandBudgetExceeded);
+        }
+
+        if (batch.Commands.Count > batch.ReservedCommandBudget)
+        {
+            return Failure(
+                ErrorCode.BudgetExceeded,
+                "Action batch commands exceed its reserved command budget.",
+                RuleExecutionDiagnosticCodes.BatchCommandBudgetExceeded);
+        }
+
+        IntentBuffer buffer = new(_processorId, _partitionId);
+        for (int index = 0; index < batch.Commands.Count; index++)
+        {
+            Result<Unit> add = buffer.Add(batch.Commands[index]);
+            if (!add.IsSuccess)
+            {
+                return Failure(
+                    add.Error.Code == ErrorCode.None ? ErrorCode.InternalError : add.Error.Code,
+                    add.Error.Message,
+                    RuleExecutionDiagnosticCodes.BatchCommandsInvalid);
+            }
+        }
+
+        CommitBatchResult commit = _coordinator.Commit(tick, new[] { buffer });
+        int eventCount = 0;
+        bool allAccepted = true;
+        CommandResult? firstRejected = null;
+        for (int index = 0; index < commit.Results.Count; index++)
+        {
+            CommandResult result = commit.Results[index];
+            if (result.Accepted)
+            {
+                eventCount += result.Events is null ? 0 : result.Events.Count;
+            }
+            else
+            {
+                allAccepted = false;
+                if (firstRejected is null)
+                {
+                    firstRejected = result;
+                }
+            }
+        }
+
+        if (commit.Results.Count != batch.Commands.Count)
+        {
+            CommandResult[] countMismatchResults = commit.Results.ToArray();
+            return new RuleActionBatchResult(
+                false,
+                ErrorCode.CoreInvariantViolation,
+                "Commit coordinator returned a result count different from the action batch command count.",
+                Array.AsReadOnly(countMismatchResults),
+                Array.AsReadOnly(Array.Empty<OwnedResourceKey>()))
+            {
+                EventCount = eventCount,
+                Diagnostics = Array.AsReadOnly(new[]
+                {
+                    new RuleDiagnostic(
+                        RuleExecutionDiagnosticCodes.BatchCommandsInvalid,
+                        "Commit coordinator returned a result count different from the action batch command count.",
+                        "/commands",
+                        true),
+                }),
+            };
+        }
+
+        if (!allAccepted)
+        {
+            ErrorCode code = firstRejected is null ? ErrorCode.CoreInvariantViolation : firstRejected.ErrorCode;
+            if (code == ErrorCode.None)
+            {
+                code = ErrorCode.InternalError;
+            }
+
+            string reason = firstRejected?.Reason ?? "Action batch was rejected by the commit coordinator.";
+            CommandResult[] resultArray = commit.Results.ToArray();
+            return new RuleActionBatchResult(
+                false,
+                code,
+                reason,
+                Array.AsReadOnly(resultArray),
+                Array.AsReadOnly(Array.Empty<OwnedResourceKey>()))
+            {
+                EventCount = eventCount,
+                Diagnostics = Array.AsReadOnly(new[]
+                {
+                    new RuleDiagnostic(
+                        RuleExecutionDiagnosticCodes.CommitRejected,
+                        reason,
+                        "/commands",
+                        true),
+                }),
+            };
+        }
+
+        List<OwnedResourceKey> committedResources = new();
+        for (int index = 0; index < batch.ResourceIntents.Count; index++)
+        {
+            OwnedResourceIntent intent = batch.ResourceIntents[index];
+            if (intent.Operation == OwnedResourceOperation.Add)
+            {
+                committedResources.Add(intent.Key);
+            }
+        }
+
+        CommandResult[] acceptedResults = commit.Results.ToArray();
+        return new RuleActionBatchResult(
+            true,
+            ErrorCode.None,
+            null,
+            Array.AsReadOnly(acceptedResults),
+            Array.AsReadOnly(committedResources.ToArray()))
+        {
+            EventCount = eventCount,
+            Diagnostics = Array.AsReadOnly(Array.Empty<RuleDiagnostic>()),
+        };
+    }
+
+    private static RuleActionBatchResult Failure(ErrorCode errorCode, string reason, string diagnosticCode)
+    {
+        return new RuleActionBatchResult(
+            false,
+            errorCode,
+            reason,
+            Array.AsReadOnly(Array.Empty<CommandResult>()),
+            Array.AsReadOnly(Array.Empty<OwnedResourceKey>()))
+        {
+            Diagnostics = Array.AsReadOnly(new[]
+            {
+                new RuleDiagnostic(diagnosticCode, reason, "/commands", true),
+            }),
+        };
+    }
+}
+
+/// <summary>Validation outcome for one action batch before commit.</summary>
+public sealed record RuleActionBatchValidationResult(
+    bool IsValid,
+    ErrorCode ErrorCode,
+    IReadOnlyList<RuleDiagnostic> Diagnostics);
+
+/// <summary>
+/// Deterministic pre-commit validation of definition hash, instance CAS version token, causality/depth, command
+/// metadata, command/source alignment, budgets, and owned-resource intents.
+/// </summary>
+public static class RuleActionBatchValidator
+{
+    public static RuleActionBatchValidationResult Validate(
+        RuleActionBatch? batch,
+        RuleInstanceRecord? instance,
+        CompiledRulePlan? plan,
+        in RuleEvaluationContext context,
+        long tick)
+    {
+        if (tick < 0)
+        {
+            return Failure(ErrorCode.ValidationFailed, RuleExecutionDiagnosticCodes.BatchTickInvalid,
+                "Commit tick must be non-negative.", "/batch/tick");
+        }
+
+        if (context is null)
+        {
+            return Failure(ErrorCode.InvalidArgument, RuleExecutionDiagnosticCodes.ContextNull,
+                "Rule evaluation context is null.", "/context");
+        }
+
+        if (batch is null)
+        {
+            return Failure(ErrorCode.InvalidArgument, RuleExecutionDiagnosticCodes.BatchNull,
+                "Action batch is null.", "/batch");
+        }
+
+        if (instance is null)
+        {
+            return Failure(ErrorCode.InvalidArgument, RuleExecutionDiagnosticCodes.BatchInstanceNull,
+                "Rule instance record is null.", "/batch/instance");
+        }
+
+        if (plan?.Definition is null)
+        {
+            return Failure(ErrorCode.InvalidArgument, RuleExecutionDiagnosticCodes.BatchPlanNull,
+                "Compiled rule plan is null.", "/batch/plan");
+        }
+
+        if (batch.RuleInstanceId.IsEmpty || batch.RuleInstanceId != instance.InstanceId)
+        {
+            return Failure(ErrorCode.ValidationFailed, RuleExecutionDiagnosticCodes.BatchInstanceMismatch,
+                "Action batch rule instance identifier does not match the instance record.",
+                "/batch/ruleInstanceId");
+        }
+
+        if (string.IsNullOrWhiteSpace(batch.DefinitionHash) ||
+            !string.Equals(batch.DefinitionHash, plan.PlanHash, StringComparison.Ordinal))
+        {
+            return Failure(ErrorCode.ValidationFailed, RuleExecutionDiagnosticCodes.BatchDefinitionHashMismatch,
+                "Action batch definition hash does not match the compiled plan hash.", "/batch/definitionHash");
+        }
+
+        if (string.IsNullOrWhiteSpace(plan.PlanHash))
+        {
+            return Failure(ErrorCode.ValidationFailed, RuleExecutionDiagnosticCodes.PlanHashInvalid,
+                "Compiled rule plan hash is empty.", "/plan/planHash");
+        }
+
+        long expectedVersion = RuleActionBatch.ComputeInstanceVersion(instance);
+        if (batch.ExpectedInstanceVersion != expectedVersion)
+        {
+            return Failure(ErrorCode.ConcurrencyConflict,
+                RuleExecutionDiagnosticCodes.BatchInstanceVersionMismatch,
+                "Action batch expected instance version does not match the current instance CAS token.",
+                "/batch/expectedInstanceVersion");
+        }
+
+        if (batch.Causality != context.Causality)
+        {
+            return Failure(ErrorCode.ValidationFailed, RuleExecutionDiagnosticCodes.BatchCausalityMismatch,
+                "Action batch causality does not match the evaluation context causality.", "/batch/causality");
+        }
+
+        RuleExecutionBudget budget = plan.Definition.Budget;
+        if (batch.CausalDepth > budget.MaxCausalDepth)
+        {
+            return Failure(ErrorCode.BudgetExceeded, RuleExecutionDiagnosticCodes.BatchCausalDepthExceeded,
+                "Action batch causal depth exceeds the rule execution budget.", "/batch/causalDepth");
+        }
+
+        if (batch.ReservedCommandBudget < 0 || batch.Commands.Count > batch.ReservedCommandBudget)
+        {
+            return Failure(ErrorCode.BudgetExceeded, RuleExecutionDiagnosticCodes.BatchCommandBudgetExceeded,
+                "Action batch commands exceed the reserved command budget.", "/batch/reservedCommandBudget");
+        }
+
+        if (batch.Commands.Count > budget.MaxCommands)
+        {
+            return Failure(ErrorCode.BudgetExceeded, RuleExecutionDiagnosticCodes.BatchCommandBudgetExceeded,
+                "Action batch commands exceed the rule command budget.", "/batch/commands");
+        }
+
+        if (batch.Commands.Count > budget.MaxEvents)
+        {
+            return Failure(ErrorCode.BudgetExceeded, RuleExecutionDiagnosticCodes.BatchEventBudgetExceeded,
+                "Action batch command count exceeds the rule event budget.", "/batch/commands");
+        }
+
+        Result<Unit> commandsValidation = ValidateCommands(batch.Commands);
+        if (!commandsValidation.IsSuccess)
+        {
+            return Failure(ErrorCode.ValidationFailed, RuleExecutionDiagnosticCodes.BatchCommandsInvalid,
+                commandsValidation.Error.Message, "/batch/commands");
+        }
+
+        if (batch.CommandSources.Count > 0)
+        {
+            if (batch.CommandSources.Count != batch.Commands.Count)
+            {
+                return Failure(ErrorCode.ValidationFailed,
+                    RuleExecutionDiagnosticCodes.BatchCommandSourcesInvalid,
+                    "Action batch command source count does not match the command count.", "/batch/commandSources");
+            }
+
+            for (int index = 0; index < batch.CommandSources.Count; index++)
+            {
+                RuleActionCommandSource? source = batch.CommandSources[index];
+                if (source is null ||
+                    source.CommandOrdinal != index ||
+                    source.ActionOrdinal < 0 ||
+                    string.IsNullOrWhiteSpace(source.ActionKind.Value) ||
+                    !IsValidObjectRef(source.Target))
+                {
+                    return Failure(ErrorCode.ValidationFailed,
+                        RuleExecutionDiagnosticCodes.BatchCommandSourcesInvalid,
+                        "Action batch command source metadata is invalid.",
+                        "/batch/commandSources/" + index.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+        }
+
+        for (int index = 0; index < batch.ResourceIntents.Count; index++)
+        {
+            OwnedResourceIntent? intent = batch.ResourceIntents[index];
+            if (intent is null ||
+                !IsDefinedOperation(intent.Operation) ||
+                intent.Key.OwnerInstanceId != batch.RuleInstanceId ||
+                !IsValidOwnedResourceKey(intent.Key))
+            {
+                return Failure(ErrorCode.ValidationFailed,
+                    RuleExecutionDiagnosticCodes.BatchResourceIntentsInvalid,
+                    "Action batch owned resource intent is invalid or has a mismatched owner.",
+                    "/batch/resourceIntents/" + index.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        return new RuleActionBatchValidationResult(
+            true,
+            ErrorCode.None,
+            Array.AsReadOnly(Array.Empty<RuleDiagnostic>()));
+    }
+
+    private static Result<Unit> ValidateCommands(IReadOnlyList<ICommand> commands)
+    {
+        HashSet<CommandId> seen = new();
+        for (int index = 0; index < commands.Count; index++)
+        {
+            ICommand? command = commands[index];
+            if (command is null ||
+                command.Id.IsEmpty ||
+                string.IsNullOrWhiteSpace(command.Schema.Value) ||
+                command.SchemaVersion <= 0)
+            {
+                return Result<Unit>.Failure(new GsrError(
+                    ErrorCode.ValidationFailed,
+                    "Action batch contains an invalid command at index " +
+                    index.ToString(CultureInfo.InvariantCulture) + ".",
+                    $"Index={index}."));
+            }
+
+            if (!seen.Add(command.Id))
+            {
+                return Result<Unit>.Failure(new GsrError(
+                    ErrorCode.ValidationFailed,
+                    "Action batch contains a duplicated command identifier.",
+                    $"Index={index}."));
+            }
+        }
+
+        return Result<Unit>.Success(Unit.Value);
+    }
+
+    private static bool IsDefinedOperation(OwnedResourceOperation operation)
+        => operation is OwnedResourceOperation.Add
+            or OwnedResourceOperation.Remove
+            or OwnedResourceOperation.Transfer;
+
+    private static bool IsValidOwnedResourceKey(OwnedResourceKey key)
+        => !key.OwnerInstanceId.IsEmpty &&
+            !string.IsNullOrWhiteSpace(key.ResourceKindId) &&
+            !key.ResourceId.IsEmpty;
+
+    private static bool IsValidObjectRef(ObjectRef reference)
+        => !reference.World.IsEmpty &&
+            !string.IsNullOrWhiteSpace(reference.Kind.Value) &&
+            !reference.Id.IsEmpty;
+
+    private static RuleActionBatchValidationResult Failure(
+        ErrorCode errorCode,
+        string diagnosticCode,
+        string message,
+        string pointer)
+    {
+        return new RuleActionBatchValidationResult(
+            false,
+            errorCode,
+            Array.AsReadOnly(new[] { new RuleDiagnostic(diagnosticCode, message, pointer, true) }));
+    }
+}

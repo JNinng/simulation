@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Domains.Combat</RootNamespace>
+    <AssemblyName>Gsr.Domains.Combat</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Events/Gsr.Events.csproj" />
+    <ProjectReference Include="../Gsr.Attributes/Gsr.Attributes.csproj" />
+    <ProjectReference Include="../Gsr.Time/Gsr.Time.csproj" />
+    <ProjectReference Include="../Gsr.Spatial.Abstractions/Gsr.Spatial.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>

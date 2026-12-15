@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType Condition="Exists('Program.cs')">Exe</OutputType>
+    <OutputType Condition="!Exists('Program.cs')">Library</OutputType>
+    <RootNamespace>Gsr.Benchmarks.Core</RootNamespace>
+    <AssemblyName>Gsr.Benchmarks.Core</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Gsr.Runtime/Gsr.Runtime.csproj" />
+    <ProjectReference Include="../../src/Gsr.Storage.Abstractions/Gsr.Storage.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Gsr.Storage.Soa/Gsr.Storage.Soa.csproj" />
+    <ProjectReference Include="../../src/Gsr.Time/Gsr.Time.csproj" />
+    <ProjectReference Include="../../src/Gsr.Scheduling/Gsr.Scheduling.csproj" />
+    <ProjectReference Include="../../src/Gsr.Events/Gsr.Events.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+  </ItemGroup>
+
+</Project>

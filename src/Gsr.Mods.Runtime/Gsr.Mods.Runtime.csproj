@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Mods.Runtime</RootNamespace>
+    <AssemblyName>Gsr.Mods.Runtime</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Mods.Abstractions/Gsr.Mods.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Rules.Abstractions/Gsr.Rules.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Rules.Runtime/Gsr.Rules.Runtime.csproj" />
+    <ProjectReference Include="../Gsr.Runtime/Gsr.Runtime.csproj" />
+    <ProjectReference Include="../Gsr.Events/Gsr.Events.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Domains.StatusEffects</RootNamespace>
+    <AssemblyName>Gsr.Domains.StatusEffects</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Attributes/Gsr.Attributes.csproj" />
+    <ProjectReference Include="../Gsr.Time/Gsr.Time.csproj" />
+    <ProjectReference Include="../Gsr.Events/Gsr.Events.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Persistence.Abstractions</RootNamespace>
+    <AssemblyName>Gsr.Persistence.Abstractions</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>

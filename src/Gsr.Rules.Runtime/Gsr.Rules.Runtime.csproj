@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Rules.Runtime</RootNamespace>
+    <AssemblyName>Gsr.Rules.Runtime</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Rules.Abstractions/Gsr.Rules.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Events/Gsr.Events.csproj" />
+    <ProjectReference Include="../Gsr.Time/Gsr.Time.csproj" />
+    <ProjectReference Include="../Gsr.Attributes/Gsr.Attributes.csproj" />
+    <ProjectReference Include="../Gsr.Runtime/Gsr.Runtime.csproj" />
+  </ItemGroup>
+
+</Project>

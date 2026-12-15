@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Domains.Organization</RootNamespace>
+    <AssemblyName>Gsr.Domains.Organization</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Relations/Gsr.Relations.csproj" />
+    <ProjectReference Include="../Gsr.Attributes/Gsr.Attributes.csproj" />
+    <ProjectReference Include="../Gsr.Rules.Abstractions/Gsr.Rules.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>

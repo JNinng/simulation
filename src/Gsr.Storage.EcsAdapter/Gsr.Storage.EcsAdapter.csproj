@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Storage.EcsAdapter</RootNamespace>
+    <AssemblyName>Gsr.Storage.EcsAdapter</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Storage.Abstractions/Gsr.Storage.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>

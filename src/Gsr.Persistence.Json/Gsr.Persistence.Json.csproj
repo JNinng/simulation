@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Persistence.Json</RootNamespace>
+    <AssemblyName>Gsr.Persistence.Json</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Persistence.Abstractions/Gsr.Persistence.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Runtime/Gsr.Runtime.csproj" />
+  </ItemGroup>
+
+</Project>

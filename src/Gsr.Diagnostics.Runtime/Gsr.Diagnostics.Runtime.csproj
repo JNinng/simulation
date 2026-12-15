@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Diagnostics.Runtime</RootNamespace>
+    <AssemblyName>Gsr.Diagnostics.Runtime</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Diagnostics.Abstractions/Gsr.Diagnostics.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Events/Gsr.Events.csproj" />
+    <ProjectReference Include="../Gsr.Scheduling/Gsr.Scheduling.csproj" />
+  </ItemGroup>
+
+</Project>

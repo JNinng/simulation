@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType Condition="Exists('Program.cs')">Exe</OutputType>
+    <OutputType Condition="!Exists('Program.cs')">Library</OutputType>
+    <RootNamespace>Gsr.Benchmarks.EndToEnd</RootNamespace>
+    <AssemblyName>Gsr.Benchmarks.EndToEnd</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gsr.Host.Headless/Gsr.Host.Headless.csproj" />
+    <ProjectReference Include="../../src/Gsr.Integrations.CombatAgriculture/Gsr.Integrations.CombatAgriculture.csproj" />
+    <ProjectReference Include="../../src/Gsr.Domains.Combat/Gsr.Domains.Combat.csproj" />
+    <ProjectReference Include="../../src/Gsr.Domains.Agriculture/Gsr.Domains.Agriculture.csproj" />
+    <ProjectReference Include="../../src/Gsr.Domains.CalendarWeather/Gsr.Domains.CalendarWeather.csproj" />
+    <ProjectReference Include="../../src/Gsr.Rules.Abstractions/Gsr.Rules.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Gsr.Rules.Runtime/Gsr.Rules.Runtime.csproj" />
+    <ProjectReference Include="../../src/Gsr.Persistence.Json/Gsr.Persistence.Json.csproj" />
+    <ProjectReference Include="../../src/Gsr.Events/Gsr.Events.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+  </ItemGroup>
+
+</Project>

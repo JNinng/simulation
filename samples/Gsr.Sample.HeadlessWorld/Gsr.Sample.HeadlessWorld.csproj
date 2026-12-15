@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType Condition="Exists('Program.cs')">Exe</OutputType>
+    <OutputType Condition="!Exists('Program.cs')">Library</OutputType>
+    <RootNamespace>Gsr.Sample.HeadlessWorld</RootNamespace>
+    <AssemblyName>Gsr.Sample.HeadlessWorld</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gsr.Host.Headless/Gsr.Host.Headless.csproj" />
+  </ItemGroup>
+
+</Project>

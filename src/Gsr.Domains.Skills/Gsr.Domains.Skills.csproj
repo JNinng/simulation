@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Domains.Skills</RootNamespace>
+    <AssemblyName>Gsr.Domains.Skills</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Events/Gsr.Events.csproj" />
+    <ProjectReference Include="../Gsr.Time/Gsr.Time.csproj" />
+    <ProjectReference Include="../Gsr.Attributes/Gsr.Attributes.csproj" />
+  </ItemGroup>
+
+</Project>

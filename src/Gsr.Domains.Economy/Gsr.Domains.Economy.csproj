@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Domains.Economy</RootNamespace>
+    <AssemblyName>Gsr.Domains.Economy</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Events/Gsr.Events.csproj" />
+    <ProjectReference Include="../Gsr.Persistence.Abstractions/Gsr.Persistence.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>

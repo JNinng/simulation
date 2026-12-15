@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType Condition="Exists('Program.cs')">Exe</OutputType>
+    <OutputType Condition="!Exists('Program.cs')">Library</OutputType>
+    <RootNamespace>Gsr.Sample.FireToFertility</RootNamespace>
+    <AssemblyName>Gsr.Sample.FireToFertility</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gsr.Host.Headless/Gsr.Host.Headless.csproj" />
+    <ProjectReference Include="../../src/Gsr.Integrations.CombatAgriculture/Gsr.Integrations.CombatAgriculture.csproj" />
+    <ProjectReference Include="../../src/Gsr.Domains.Combat/Gsr.Domains.Combat.csproj" />
+    <ProjectReference Include="../../src/Gsr.Domains.Agriculture/Gsr.Domains.Agriculture.csproj" />
+    <ProjectReference Include="../../src/Gsr.Domains.CalendarWeather/Gsr.Domains.CalendarWeather.csproj" />
+  </ItemGroup>
+
+</Project>

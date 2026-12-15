@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Domains.CalendarWeather</RootNamespace>
+    <AssemblyName>Gsr.Domains.CalendarWeather</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Time/Gsr.Time.csproj" />
+    <ProjectReference Include="../Gsr.Events/Gsr.Events.csproj" />
+  </ItemGroup>
+
+</Project>

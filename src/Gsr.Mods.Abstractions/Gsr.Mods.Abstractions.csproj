@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Gsr.Mods.Abstractions</RootNamespace>
+    <AssemblyName>Gsr.Mods.Abstractions</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Rules.Abstractions/Gsr.Rules.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>

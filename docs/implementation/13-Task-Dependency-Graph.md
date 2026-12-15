@@ -146,7 +146,7 @@ flowchart TD
 | CORE-006 | CORE-002, STORE-001, CORE-003, CORE-004, TIME-001, TIME-002, SCHED-001, SCHED-002, CORE-005 | 核心集成 gate；串行审核 |
 | ATTR-001 | CORE-001 | 可与 Rule-001 并行 |
 | ATTR-002 | ATTR-001, CORE-002 | 属性存储/解释实现 |
-| RULE-001 | CORE-001, DEF-001 | 规则 DTO/AST 契约 owner |
+| RULE-001 | CORE-001 | 规则 DTO/AST 契约 owner |
 | RULE-002 | RULE-001, ATTR-001 | Compiler 可并行 ATTR-002，但共享 AST 只读 |
 | RULE-003 | RULE-002, CORE-004, TIME-002 | Trigger indexes |
 | RULE-004 | RULE-002, CORE-002 | Resolver 可与 RULE-003 并行 |
@@ -169,7 +169,7 @@ flowchart TD
 | AGRI-002 | AGRI-001, ATTR-001, CORE-005 | 作物品质计算；通过 ProcessCropSeasonCommand 保持无 CalendarWeather 项目引用 |
 | ORG-001 | REL-001, ATTR-002, RULE-005 | 组织和成长 |
 | MOD-001 | BOOT-001, CORE-001 | Manifest resolver |
-| MOD-002 | MOD-001, RULE-003, CORE-006, DEF-001 | 安全点管理；审核卸载流程 |
+| MOD-002 | MOD-001, RULE-003, CORE-006 | 安全点管理；审核卸载流程 |
 | MOD-003 | MOD-002, RULE-002, RULE-005 | L1 DSL action binding |
 | DIAG-001 | CORE-004, SCHED-001, CORE-006 | 只读 Trace/Metrics |
 | TEST-001 | CORE-005, SCHED-002, CORE-006, PERSIST-003 | determinism harness |
@@ -178,6 +178,8 @@ flowchart TD
 | BENCH-001 | TEST-001, INTEG-001, DIAG-001 | 最后建完整基准矩阵 |
 
 ## 3. 并行工作波次
+
+波次是粗分组：同一波次内可能存在前置关系（如 W3 的 RULE-003、EFFECT-001、CAL-001 依赖同波次的 CORE-004、TIME-002），不得整波并行；派发顺序以 §2 的严格前置任务清单为准。
 
 - W0：BOOT-001 → BOOT-002；其余不得创建项目或更改 Directory.Build.props。
 - W1：CORE-001；完成后并行 CORE-002、DEF-001、TIME-001、SCHED-001、CORE-005、ATTR-001、RULE-001、PERSIST-001、MOD-001。

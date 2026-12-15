@@ -1,6 +1,6 @@
 # EFFECT-001 · 实现 Status Effect Instance 与 Owned Modifier 生命周期
 
-**任务状态**：未开始 / 执行中 / 待审核 / 已验收（由项目看板维护）。
+**任务状态**：已验收。
 
 ## 1. 任务目的
 

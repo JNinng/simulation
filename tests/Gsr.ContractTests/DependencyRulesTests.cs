@@ -170,6 +170,53 @@ namespace Gsr.ContractTests
             Assert.Equal(DependencyRuleIds.ProductionDirectDependencyNotAllowed, violation.RuleId);
         }
 
+        [Fact]
+        public void Check_OrganizationReferencingApprovedCoreProjects_ReturnsNoViolations()
+        {
+            using var repository = new TemporaryRepository();
+            repository.AddProject("Gsr.Abstractions");
+            repository.AddProject("Gsr.Relations", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Attributes", "Gsr.Abstractions", "Gsr.Events");
+            repository.AddProject("Gsr.Events", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Rules.Abstractions", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Persistence.Abstractions", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Runtime", "Gsr.Abstractions", "Gsr.Events");
+            repository.AddProject(
+                "Gsr.Domains.Organization",
+                "Gsr.Abstractions",
+                "Gsr.Relations",
+                "Gsr.Attributes",
+                "Gsr.Rules.Abstractions",
+                "Gsr.Events",
+                "Gsr.Persistence.Abstractions",
+                "Gsr.Runtime");
+
+            var violations = repository.Check();
+            Assert.Empty(violations);
+        }
+
+        [Fact]
+        public void Check_OrganizationReferencingUnlistedCoreProject_ReportsDirectDependencyNotAllowed()
+        {
+            using var repository = new TemporaryRepository();
+            repository.AddProject("Gsr.Time");
+            repository.AddProject("Gsr.Domains.Organization", "Gsr.Time");
+
+            var violation = Assert.Single(repository.Check());
+            Assert.Equal(DependencyRuleIds.ProductionDirectDependencyNotAllowed, violation.RuleId);
+        }
+
+        [Fact]
+        public void Check_OrganizationReferencingAnotherDomain_ReportsDomainCrossReferenceViolation()
+        {
+            using var repository = new TemporaryRepository();
+            repository.AddProject("Gsr.Domains.Combat");
+            repository.AddProject("Gsr.Domains.Organization", "Gsr.Domains.Combat");
+
+            var violation = Assert.Single(repository.Check());
+            Assert.Equal(DependencyRuleIds.DomainCrossReference, violation.RuleId);
+        }
+
         [Theory]
         [InlineData("Gsr.Time.UnitTests")]
         [InlineData("Gsr.Sample.HeadlessWorld")]
@@ -1139,7 +1186,10 @@ namespace Gsr.ContractTests
                     "Gsr.Abstractions",
                     "Gsr.Relations",
                     "Gsr.Attributes",
-                    "Gsr.Rules.Abstractions"),
+                    "Gsr.Rules.Abstractions",
+                    "Gsr.Events",
+                    "Gsr.Persistence.Abstractions",
+                    "Gsr.Runtime"),
                 ["Gsr.Integrations.CombatAgriculture"] = Allowed(
                     "Gsr.Abstractions",
                     "Gsr.Domains.Combat",

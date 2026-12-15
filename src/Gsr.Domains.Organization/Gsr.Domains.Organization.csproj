@@ -10,6 +10,9 @@
     <ProjectReference Include="../Gsr.Relations/Gsr.Relations.csproj" />
     <ProjectReference Include="../Gsr.Attributes/Gsr.Attributes.csproj" />
     <ProjectReference Include="../Gsr.Rules.Abstractions/Gsr.Rules.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Events/Gsr.Events.csproj" />
+    <ProjectReference Include="../Gsr.Persistence.Abstractions/Gsr.Persistence.Abstractions.csproj" />
+    <ProjectReference Include="../Gsr.Runtime/Gsr.Runtime.csproj" />
   </ItemGroup>
 
 </Project>

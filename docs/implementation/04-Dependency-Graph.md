@@ -114,6 +114,8 @@ flowchart LR
   Agri --> Attr
   Agri --> Events
   Agri --> Rel
+  Agri --> Runtime
+  Agri --> PersistA
   Org --> A
   Org --> Rel
   Org --> Attr
@@ -167,7 +169,7 @@ flowchart LR
 3. Scheduling、Events、Time、Storage.*、Attributes、Relations、Spatial.*、Fields 只向 Abstractions 和各自明确列出的基础端口依赖，不向 Runtime 或具体 Domain 依赖。Scheduling 额外依赖 Time，因为 API-SCHED-001 的 ProcessorContext 需要 Gsr.Time.Contracts.SimulationTick；Time 只依赖 Abstractions，因此不会形成环。IntentBuffer 的 ICommand 来自 Abstractions.Commands，因此不会形成 Scheduling→Runtime→Scheduling 环。
 4. Rules.Abstractions 只依赖 Abstractions；其中 TimePoint/TimeDuration/TimeDomainId 是 Abstractions.Messages 的值类型。Rules.Runtime 可依赖 Rules.Abstractions、Events、Time、Attributes 的公开端口和 Runtime 公共入口，但不依赖 Combat/Agriculture。
 5. Persistence.Abstractions 只依赖 Abstractions；Persistence.Json 可依赖 Persistence.Abstractions 和 BCL JSON；`IWorldRestorer` 放在 `Gsr.Persistence.Runtime` namespace，由 `Gsr.Persistence.Json` assembly 提供 adapter 实现；该 assembly 可引用 Gsr.Runtime，而 Gsr.Runtime 不引用 Persistence。具体 Domain 作为 `ISnapshotParticipant` 插件注册，不由 Persistence 项目引用。
-6. Domain 项目可引用 Core 公共 API（含 Runtime Commands/World/Transactions）与自己确实需要的基础模块。Domain A 不得引用 Domain B；跨域流程放入 `Gsr.Integrations.*`。CalendarWeather 只发布 `SeasonStarted`；Integration Adapter 将其转换为农业的 `ProcessCropSeasonCommand`，Agriculture API 只接受稳定 Calendar/Season Key（字符串命名空间键）与序号，不引用 CalendarWeather DTO。
+6. Domain 项目可引用 Core 公共 API（含 Runtime Commands/World/Transactions）与自己确实需要的基础模块。Domain A 不得引用 Domain B；跨域流程放入 `Gsr.Integrations.*`。CalendarWeather 只发布 `SeasonStarted`；Integration Adapter 将其转换为农业的 `ProcessCropSeasonCommand`，Agriculture API 只接受稳定 Calendar/Season Key（字符串命名空间键）与序号，不引用 CalendarWeather DTO。`Gsr.Domains.Agriculture` 额外允许直接引用 `Gsr.Runtime`（API-DOMAIN-005 的 `CommandContext`/`CommandResult` 与 `ICommandHandler<T>`）和 `Gsr.Persistence.Abstractions`（实现 `ISnapshotParticipant`）；不得据此引用其他 Domain 或 CalendarWeather。
 7. Mods.Runtime 可引用 Mod/Rule/Core 公开契约；不得反向成为 Core 依赖。
 8. Host/Composition Root 可以引用所有被选择的项目；任何项目不得反向引用 Host。
 
@@ -226,7 +228,7 @@ CI 校验以下规则：
 | `Gsr.Domains.Projectiles` | Abstractions、Storage.Abstractions、Spatial.Abstractions、Time、Events | 运动状态与命中意图；Combat 交互经命令/Integration |
 | `Gsr.Domains.Economy` | Abstractions、Events、Persistence.Abstractions | Aggregate、预留、账本、Saga DTO |
 | `Gsr.Domains.CalendarWeather` | Abstractions、Time、Events | 日历和天气领域语义 |
-| `Gsr.Domains.Agriculture` | Abstractions、Fields、Spatial.Abstractions、Attributes、Events、Relations | 农业不引用 CalendarWeather；接受稳定 Calendar/Season Key |
+| `Gsr.Domains.Agriculture` | Abstractions、Fields、Spatial.Abstractions、Attributes、Events、Relations、Runtime、Persistence.Abstractions | 农业不引用 CalendarWeather；接受稳定 Calendar/Season Key；Runtime 用于 Commands 契约、Persistence.Abstractions 用于 `ISnapshotParticipant` |
 | `Gsr.Domains.Organization` | Abstractions、Relations、Attributes、Rules.Abstractions | 组织聚合/关系/规则声明，不引用其他 Domain 实现 |
 | `Gsr.Integrations.CombatAgriculture` | Abstractions、Combat、Agriculture、CalendarWeather、Events、Spatial.Abstractions、Rules.Abstractions | 当前垂直切片的显式跨域桥接；可按产品拆分 Integration |
 | `Gsr.Host.Headless` | 仅已启用并经批准的所有生产项目 | Composition Root；任何生产项目不得反向引用 Host |

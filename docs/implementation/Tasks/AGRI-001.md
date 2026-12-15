@@ -1,6 +1,6 @@
 # AGRI-001 · 实现 Plot Aggregate 与 Soil Fertility Field
 
-**任务状态**：未开始 / 执行中 / 待审核 / 已验收（由项目看板维护）。
+**任务状态**：已验收。
 
 ## 1. 任务目的
 

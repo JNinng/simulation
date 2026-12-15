@@ -121,6 +121,55 @@ namespace Gsr.ContractTests
             Assert.Equal(DependencyRuleIds.DomainCrossReference, violation.RuleId);
         }
 
+        [Fact]
+        public void Check_AgricultureReferencingRuntimeAndPersistenceAbstractions_ReturnsNoViolations()
+        {
+            using var repository = new TemporaryRepository();
+            repository.AddProject("Gsr.Abstractions");
+            repository.AddProject("Gsr.Events", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Fields", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Spatial.Abstractions", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Attributes", "Gsr.Abstractions", "Gsr.Events");
+            repository.AddProject("Gsr.Relations", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Persistence.Abstractions", "Gsr.Abstractions");
+            repository.AddProject("Gsr.Runtime", "Gsr.Abstractions", "Gsr.Events");
+            repository.AddProject(
+                "Gsr.Domains.Agriculture",
+                "Gsr.Abstractions",
+                "Gsr.Fields",
+                "Gsr.Spatial.Abstractions",
+                "Gsr.Attributes",
+                "Gsr.Events",
+                "Gsr.Relations",
+                "Gsr.Runtime",
+                "Gsr.Persistence.Abstractions");
+
+            var violations = repository.Check();
+            Assert.Empty(violations);
+        }
+
+        [Fact]
+        public void Check_AgricultureReferencingCalendarWeather_ReportsDomainCrossReferenceViolation()
+        {
+            using var repository = new TemporaryRepository();
+            repository.AddProject("Gsr.Domains.CalendarWeather");
+            repository.AddProject("Gsr.Domains.Agriculture", "Gsr.Domains.CalendarWeather");
+
+            var violation = Assert.Single(repository.Check());
+            Assert.Equal(DependencyRuleIds.DomainCrossReference, violation.RuleId);
+        }
+
+        [Fact]
+        public void Check_AgricultureReferencingUnlistedCoreProject_ReportsDirectDependencyNotAllowed()
+        {
+            using var repository = new TemporaryRepository();
+            repository.AddProject("Gsr.Time");
+            repository.AddProject("Gsr.Domains.Agriculture", "Gsr.Time");
+
+            var violation = Assert.Single(repository.Check());
+            Assert.Equal(DependencyRuleIds.ProductionDirectDependencyNotAllowed, violation.RuleId);
+        }
+
         [Theory]
         [InlineData("Gsr.Time.UnitTests")]
         [InlineData("Gsr.Sample.HeadlessWorld")]
@@ -1083,7 +1132,9 @@ namespace Gsr.ContractTests
                     "Gsr.Spatial.Abstractions",
                     "Gsr.Attributes",
                     "Gsr.Events",
-                    "Gsr.Relations"),
+                    "Gsr.Relations",
+                    "Gsr.Runtime",
+                    "Gsr.Persistence.Abstractions"),
                 ["Gsr.Domains.Organization"] = Allowed(
                     "Gsr.Abstractions",
                     "Gsr.Relations",

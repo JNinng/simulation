@@ -12,6 +12,8 @@
     <ProjectReference Include="../Gsr.Attributes/Gsr.Attributes.csproj" />
     <ProjectReference Include="../Gsr.Events/Gsr.Events.csproj" />
     <ProjectReference Include="../Gsr.Relations/Gsr.Relations.csproj" />
+    <ProjectReference Include="../Gsr.Runtime/Gsr.Runtime.csproj" />
+    <ProjectReference Include="../Gsr.Persistence.Abstractions/Gsr.Persistence.Abstractions.csproj" />
   </ItemGroup>
 
 </Project>

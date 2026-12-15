@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  verify:
+    name: Restore, build, test and format
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK 10.0.405
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.405"
+
+      - name: Show installed SDK
+        run: dotnet --version
+
+      # No dependency or build-output cache: every run restores, builds, tests and formats from scratch.
+      - name: Restore
+        run: dotnet restore Gsr.sln
+
+      - name: Build
+        run: dotnet build Gsr.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test Gsr.sln -c Release --no-build --logger "trx;LogFileName=test-results.trx"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: "**/TestResults/*.trx"
+          if-no-files-found: error
+
+      - name: Check formatting
+        run: dotnet format Gsr.sln --verify-no-changes

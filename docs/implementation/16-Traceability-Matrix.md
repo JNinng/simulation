@@ -51,3 +51,10 @@
 
 以上内容均有明确“不在首版承诺”的依据，不构成未分配的必做任务。
 
+## 实施状态（阶段收尾记录）
+
+| 阶段 | Gate | 状态 | 证据 | 风险/备注 |
+|---|---|---|---|---|
+| S0 工程基础 | AC-001 | 已通过 | BOOT-001、BOOT-002；restore / Release build / test（27 项 ContractTests）/ format 全通过；依赖图无环且引用方向守规 | 无 |
+| S1 身份和存储 | AC-002 | 已通过 | CORE-001、CORE-002、DEF-001、PERSIST-001、STORE-001、CORE-003；全仓 681 项测试通过；双 World 隔离、Handle/Epoch/Generation、Definition 版本/哈希解析与重建、Entity 结构变更原子屏障提交均有测试覆盖 | CORE-003 经调度侧最小范围扩展落地 EventEnvelope 与 IntentBuffer 契约；`ICommandHandler<in TCommand>` 因 C# CS1961 改为 `ICommandHandler<TCommand>`（保留 `in` 参数签名）；ADR-015 仍为 Proposed，未实现 schema 兼容窗口策略 |
+

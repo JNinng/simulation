@@ -57,4 +57,5 @@
 |---|---|---|---|---|
 | S0 工程基础 | AC-001 | 已通过 | BOOT-001、BOOT-002；restore / Release build / test（27 项 ContractTests）/ format 全通过；依赖图无环且引用方向守规 | 无 |
 | S1 身份和存储 | AC-002 | 已通过 | CORE-001、CORE-002、DEF-001、PERSIST-001、STORE-001、CORE-003；全仓 681 项测试通过；双 World 隔离、Handle/Epoch/Generation、Definition 版本/哈希解析与重建、Entity 结构变更原子屏障提交均有测试覆盖 | CORE-003 经调度侧最小范围扩展落地 EventEnvelope 与 IntentBuffer 契约；`ICommandHandler<in TCommand>` 因 C# CS1961 改为 `ICommandHandler<TCommand>`（保留 `in` 参数签名）；ADR-015 仍为 Proposed，未实现 schema 兼容窗口策略 |
+| S2 执行基础 | AC-003 | 已通过 | TIME-001/002、SCHED-001/002、CORE-004/005/006、DIAG-001；全仓 1534 项测试通过；固定 Tick 阶段顺序、重入拒绝、Faulted 语义、确定性调度与提交归并、因果 0..7 轮上限、RNG/定时器/诊断测试及 100k Tick headless 连跑验证均已覆盖 | Scheduling→Time 依赖经契约修正加入（ProcessorContext 需要 SimulationTick）；`IEventHandler<TEvent>` 同 ICommandHandler 去除 CS1961 逆变修饰；CORE-006 的 CausalEventLoop 在提交后预留/发布事件（Prepare 阶段容量预留待后续接口补齐）；ADR-008/009 仍为 Proposed，PoC 证据已记录 |
 

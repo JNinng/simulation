@@ -7,37 +7,6 @@ using Gsr.Abstractions.Lifecycle;
 using Gsr.Abstractions.Results;
 using Gsr.Rules.Abstractions;
 
-namespace Gsr.Rules.Abstractions
-{
-    /// <summary>
-    /// API-RULE-003 trigger index contract. Subscriptions are keyed per rule instance by a stable subscription
-    /// key and expose deterministic candidate lookup for one immutable trigger signal.
-    /// </summary>
-    public interface ITriggerIndex
-    {
-        Result<Unit> Subscribe(StableId ruleInstanceId, TriggerSubscription subscription);
-
-        Result<Unit> Unsubscribe(StableId ruleInstanceId, string stableSubscriptionKey);
-
-        IReadOnlyList<StableId> FindCandidates(in TriggerSignal signal);
-    }
-
-    /// <summary>
-    /// API-RULE-003 rule instance store contract. Mutations are explicit Result outcomes; compare-and-update
-    /// prevents stale state from overwriting newer instance records.
-    /// </summary>
-    public interface IRuleInstanceStore
-    {
-        Result<RuleInstanceRecord> Get(StableId instanceId);
-
-        Result<Unit> Add(RuleInstanceRecord instance);
-
-        Result<Unit> Update(RuleInstanceRecord expected, RuleInstanceRecord updated);
-
-        Result<Unit> Remove(StableId instanceId);
-    }
-}
-
 namespace Gsr.Rules.Runtime.Triggers
 {
     /// <summary>

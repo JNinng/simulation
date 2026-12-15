@@ -111,6 +111,53 @@ public sealed record TargetQueryPlan(
     }
 }
 
+/// <summary>
+/// Immutable resolved target set captured at a simulation tick together with the deterministic query-plan hash
+/// of the resolution inputs. Targets are stored in canonical registry order and never expose mutable arrays.
+/// </summary>
+public sealed record TargetSnapshot(long CapturedTick, IReadOnlyList<ObjectRef> Targets, string QueryPlanHash)
+{
+    private readonly IReadOnlyList<ObjectRef>? _targets = RuleContractCopy.ReadOnlyList(Targets);
+
+    public IReadOnlyList<ObjectRef> Targets
+    {
+        get => _targets!;
+        init => _targets = RuleContractCopy.ReadOnlyList(value);
+    }
+
+    public bool Equals(TargetSnapshot? other)
+    {
+        return other is not null &&
+            CapturedTick == other.CapturedTick &&
+            RuleContractCopy.ListEquals(_targets, other._targets) &&
+            string.Equals(QueryPlanHash, other.QueryPlanHash, StringComparison.Ordinal);
+    }
+
+    public override int GetHashCode()
+    {
+        HashCode hash = new();
+        hash.Add(CapturedTick);
+        hash.Add(RuleContractCopy.ListHashCode(_targets));
+        hash.Add(QueryPlanHash, StringComparer.Ordinal);
+        return hash.ToHashCode();
+    }
+}
+
+/// <summary>
+/// API-RULE-004 target resolver contract. Implementations resolve a read-only target snapshot from a typed query
+/// plan, scope, wakeup, and query context without mutating world state or query state.
+/// </summary>
+public interface ITargetResolver
+{
+    TargetResolverId ResolverKindId { get; }
+
+    Result<TargetSnapshot> Resolve(
+        in TargetQueryPlan plan,
+        in RuleScope scope,
+        in RuleWakeup wakeup,
+        IRuleQueryContext query);
+}
+
 /// <summary>Stable trigger index subscription key bound to one rule instance.</summary>
 public sealed record TriggerSubscription(TriggerPlan Plan, string StableSubscriptionKey);
 
@@ -166,6 +213,34 @@ public sealed record TriggerSignal(
 
 /// <summary>Typed wakeup pairing one rule instance with the trigger signal being evaluated.</summary>
 public sealed record RuleWakeup(StableId RuleInstanceId, TriggerSignal Signal);
+
+/// <summary>
+/// API-RULE-003 trigger index contract. Subscriptions are keyed per rule instance by a stable subscription
+/// key and expose deterministic candidate lookup for one immutable trigger signal.
+/// </summary>
+public interface ITriggerIndex
+{
+    Result<Unit> Subscribe(StableId ruleInstanceId, TriggerSubscription subscription);
+
+    Result<Unit> Unsubscribe(StableId ruleInstanceId, string stableSubscriptionKey);
+
+    IReadOnlyList<StableId> FindCandidates(in TriggerSignal signal);
+}
+
+/// <summary>
+/// API-RULE-003 rule instance store contract. Mutations are explicit Result outcomes; compare-and-update
+/// prevents stale state from overwriting newer instance records.
+/// </summary>
+public interface IRuleInstanceStore
+{
+    Result<RuleInstanceRecord> Get(StableId instanceId);
+
+    Result<Unit> Add(RuleInstanceRecord instance);
+
+    Result<Unit> Update(RuleInstanceRecord expected, RuleInstanceRecord updated);
+
+    Result<Unit> Remove(StableId instanceId);
+}
 
 /// <summary>Read-only evaluation query context exposed to conditions and action binding resolution.</summary>
 public interface IRuleQueryContext

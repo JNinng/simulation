@@ -72,6 +72,8 @@ EventEnvelope 含 schema-versioned payload bytes；EventTypeRegistry 为每种�
 
 内部单 World 队列在快照点保存未消费 Event、Sequence 高水位和 CausalRound。若外部 Outbox，至少一次投递并使用 ConsumerKey + EventId 幂等；不宣称网络条件下普遍 exactly-once。
 
+命令幂等保留窗口（ADR-024）：`CommitCoordinator` 只缓存已接受命令的结果，按 `CommandId` 优先、`IdempotencyKey` 其次匹配，命中时返回原结果或与之相等的实例；被拒绝的结果不缓存，重试会重新执行。默认缓存按提交 tick 保留：在提交 tick T 接受的结果只在提交 tick 位于 `[T − N + 1, T]` 时可匹配，N 为 `CommitCoordinatorOptions.IdempotencyRetentionTicks`（默认 1）。协调器在每次提交开始时淘汰窗口外的记录，空批次也执行淘汰；窗口外再次出现的相同标识作为新命令重新执行。信封校验要求 `TargetTick` 等于提交 tick，所以原样重复投递只要晚于其目标 tick 就以 `ValidationFailed` 拒绝，不会二次执行。注入的 `ICommandIdempotencyCache` 保持自身的保留策略，除非它同时实现 `ITickBoundedCommandIdempotencyCache`。
+
 ## 4. Rule 执行主流程
 
 ### 4.1 定义编译期

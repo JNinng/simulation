@@ -69,7 +69,7 @@ GSR-SNAPSHOT
 - 读取 checksum 失败时隔离损坏文件，不部分加载。
 - 若快照损坏但 journal 能从前一 snapshot 恢复，执行显式 recovery replay；否则报告恢复失败，让用户选择回退备份。
 - Journal 记录已提交命令/外部输入/必要 RNG checkpoints，不能记录不可重放的任意 Task callback。
-- 同一命令重复回放依赖 CommandId/IdempotencyKey。
+- 同一命令的重复回放在幂等保留窗口内（默认当前提交 tick）由 CommandId/IdempotencyKey 去重。保留窗口不进入快照，恢复后的 World 从空窗口开始；早于恢复点 tick 的回放由 TargetTick 校验拒绝（ADR-024）。
 
 ## 8. 持久化验收
 

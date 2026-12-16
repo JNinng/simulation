@@ -27,6 +27,7 @@
 | ADR-021 | 未知扩展数据 | Accepted | OpaqueRecord 原样保留；不能解析的必需定义则拒绝激活该 World |
 | ADR-022 | 权限模型 | Accepted | Mod API 显式 CapabilityGrant；不可信 Mod 不得访问宿主任意服务 |
 | ADR-023 | Calendar 与 Agriculture 解耦 | Accepted | Agriculture 不引用 CalendarWeather；由 Integration Adapter 将 SeasonStarted 映射为 ProcessCropSeasonCommand |
+| ADR-024 | 命令幂等保留窗口 | Accepted | 已接受命令的结果按 tick 窗口保留（默认 1）；窗口外同键作为新命令执行；不跨保存/恢复 |
 
 ## ADR-001 · World/Object 身份
 
@@ -192,6 +193,27 @@ OPEN 项必须由技术负责人记录：决策人、目标平台、业务约束
 **决策**：Calendar 在提交季节边界后只发布版本化 `SeasonStarted` 事实。`Gsr.Integrations.CombatAgriculture`（或后续拆分出的 `Gsr.Integrations.CalendarAgriculture`）提供 `SeasonStartedAgricultureHandler`，将事件字段映射为农业公开的 `ProcessCropSeasonCommand(CalendarKey, SeasonKey, SeasonOrdinal)`。农业侧只接受稳定、命名空间化的键与序号，不引用 Calendar 类型。重复事件通过 `EventId + CalendarKey + SeasonOrdinal` 派生的幂等键去重。
 
 **影响**：`Gsr.Domains.Agriculture` 不引用 `Gsr.Domains.CalendarWeather`；`AGRI-002` 不依赖 `CAL-001`，只负责消费农业命令；`INTEG-001` 依赖 `CAL-001` 并负责桥接及跨域测试。此契约不可由编码任务改变。
+
+## ADR-024 · 命令幂等保留窗口（Accepted）
+
+**背景**：`CommitCoordinator` 默认把每个已接受命令的结果记入按 `CommandId` 和 `IdempotencyKey` 索引的两张内存字典，且永不淘汰。World 存活期间记录数随已接受命令线性增长；`BENCH-RULE-001` 在 P1/P2 下每 tick 分别提交约 1.64 万和 9.81 万条命令，对照实验表明该缓存占 P1 tick 约 29%、P2 tick 约 25%，并造成无界堆增长。
+
+信封校验要求 `CommandEnvelope.TargetTick` 等于提交 tick：偏早判 stale，偏晚判 future，且该校验先于幂等查询。原样重复投递只要晚于其目标 tick 就被拒绝，不会到达缓存；跨 tick 的缓存命中只可能来自“同一 `CommandId` 或 `IdempotencyKey`、但更换了 TargetTick”的重新提交。
+
+| 候选 | 优点 | 缺点/风险 | 影响范围 |
+|---|---|---|---|
+| A. 按 tick 窗口保留 | 与逻辑时间一致；淘汰只取决于提交 tick 和命令提交顺序，确定性成立；宽度为 1 时对原样重复投递无损 | 内存上界取决于单 tick 的已接受命令量 | CommitCoordinator、Rule 提交路径、Host 配置 |
+| B. 按容量先入先出 | 内存上界与单 tick 命令量无关 | 单 tick 命令量超过上限时，同一 tick 内靠后的重复命令已被淘汰，无法去重 | 同上 |
+| C. 只保留失败与未决结果 | 已接受命令不占内存 | 已接受命令重放会再次执行；失败结果被缓存后不能重试，与现有“拒绝不缓存、可重试”相反 | 同上 |
+
+**决策**（2026-12-16，决策人：项目负责人 JNinng）：
+
+1. 采用候选 A。在提交 tick T 被接受的命令，其结果只在提交 tick 落在 `[T − N + 1, T]` 内时可匹配，N 为 `CommitCoordinatorOptions.IdempotencyRetentionTicks`，默认 1，即只保留当前提交 tick 的结果。
+2. 窗口之外再次出现相同 `CommandId` 或 `IdempotencyKey` 的命令，作为新命令重新执行。原样重复投递晚到仍被 TargetTick 校验以 `ValidationFailed` 拒绝，不产生二次副作用；会再次执行的只有更换 TargetTick 的重新提交。
+3. 不提供跨保存/恢复的幂等保证：幂等记录不进入快照，恢复后的 World 从空窗口开始。跨恢复的去重随 ADR-014 的 CommandJournal/InputLog 扩展口另行设计。
+4. 调用方注入的 `ICommandIdempotencyCache` 保持自身的保留策略，协调器不淘汰其中记录，除非它同时实现 `ITickBoundedCommandIdempotencyCache`。需要更长去重期的调用方加大窗口宽度或注入自定义缓存。
+
+**影响**：`IdempotencyKey`“相等键不执行两次”的承诺限定在保留窗口内。提交顺序、拒绝原因、结果结构、快照 schema 与 `ICommitCoordinator` 签名不变；新增 `CommitCoordinatorOptions.IdempotencyRetentionTicks`、`TickWindowCommandIdempotencyCache` 与 `ITickBoundedCommandIdempotencyCache`。规则动作的幂等键由 `(RuleInstanceId, ActivationCount)` 派生，每次激活唯一，规则提交路径的行为不变，只减少缓存开销。**任务影响**：CORE-003 的幂等部分与 `BENCH-RULE-001`；验收为 P1/P2 Rule 基准接近不保留缓存的对照水平，且高命令量长局的堆占用不随 tick 线性增长。
 
 ## ADR 定版记录（2026-12-16）
 

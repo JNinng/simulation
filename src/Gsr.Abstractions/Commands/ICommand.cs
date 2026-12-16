@@ -15,7 +15,8 @@ public readonly record struct CommandId(StableId Value) : IComparable<CommandId>
 }
 
 /// <summary>
-/// Stable idempotency key supplied by the command producer. Equal keys must not execute a command twice.
+/// Stable idempotency key supplied by the command producer. Within the commit coordinator's idempotency
+/// retention window, equal keys must not execute a command twice; outside it the command is executed as new.
 /// </summary>
 public readonly record struct IdempotencyKey(string Value) : IComparable<IdempotencyKey>
 {

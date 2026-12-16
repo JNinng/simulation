@@ -31,11 +31,22 @@ public sealed record CommitCoordinatorOptions
 
     public HandlerExceptionPolicy HandlerExceptionPolicy { get; init; } =
         HandlerExceptionPolicy.CoreInvariantViolation;
+
+    /// <summary>
+    /// Number of commit ticks for which the default cache keeps an accepted command result matchable by its
+    /// <see cref="CommandId"/> or <see cref="IdempotencyKey"/>. A result committed at tick T stays matchable
+    /// while the commit tick is in [T - value + 1, T]; afterwards the same identifiers are executed as a new
+    /// command (ADR-024). Ignored when a cache is injected. Defaults to 1.
+    /// </summary>
+    public int IdempotencyRetentionTicks { get; init; } = 1;
 }
 
 /// <summary>
-/// Persistent-replaceable idempotency result cache. Implementations must match either the command identifier or
-/// the idempotency key and return the original accepted result.
+/// Store of accepted command results used to identify command replays. Implementations must match either the
+/// command identifier or the idempotency key and return the original accepted result or an instance equal to it.
+/// Retention is bounded: the default cache keeps results for
+/// <see cref="CommitCoordinatorOptions.IdempotencyRetentionTicks"/> commit ticks, and an injected cache keeps its
+/// own policy unless it also implements <see cref="ITickBoundedCommandIdempotencyCache"/>.
 /// </summary>
 public interface ICommandIdempotencyCache
 {
@@ -77,6 +88,7 @@ public sealed class CommitCoordinator : ICommitCoordinator
     private readonly CommandHandlerRegistry _handlers;
     private readonly ICommandEnvelopeProvider _envelopes;
     private readonly ICommandIdempotencyCache _idempotencyCache;
+    private readonly ITickBoundedCommandIdempotencyCache? _boundedCache;
     private readonly ICommandVersionSource? _versionSource;
     private readonly CommitCoordinatorOptions _options;
     private CommandContext? _lastContext;
@@ -97,7 +109,6 @@ public sealed class CommitCoordinator : ICommitCoordinator
         _worldId = worldId;
         _handlers = handlers ?? throw new ArgumentNullException(nameof(handlers));
         _envelopes = envelopes ?? throw new ArgumentNullException(nameof(envelopes));
-        _idempotencyCache = idempotencyCache ?? new InMemoryCommandIdempotencyCache();
         _versionSource = versionSource;
         _options = options ?? new CommitCoordinatorOptions();
 
@@ -110,6 +121,14 @@ public sealed class CommitCoordinator : ICommitCoordinator
         {
             throw new ArgumentOutOfRangeException(nameof(options), "CommitPhaseOrdinal must be non-negative.");
         }
+
+        if (_options.IdempotencyRetentionTicks <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "IdempotencyRetentionTicks must be positive.");
+        }
+
+        _idempotencyCache = idempotencyCache ?? new TickWindowCommandIdempotencyCache(_options.IdempotencyRetentionTicks);
+        _boundedCache = _idempotencyCache as ITickBoundedCommandIdempotencyCache;
     }
 
     public CommitBatchResult Commit(long tick, IReadOnlyList<IntentBuffer> buffers)
@@ -118,6 +137,9 @@ public sealed class CommitCoordinator : ICommitCoordinator
         {
             throw new ArgumentNullException(nameof(buffers));
         }
+
+        // Results outside the retention window stop being matchable before any command of this tick is processed.
+        _boundedCache?.EvictExpired(tick);
 
         IntentBuffer[] orderedBuffers = ValidateAndOrderBuffers(buffers);
         IReadOnlyList<ICommand>[] frozen = FreezeBuffers(orderedBuffers);
@@ -703,48 +725,6 @@ public sealed class CommitCoordinator : ICommitCoordinator
             }
 
             return string.CompareOrdinal(x.Command.GetType().FullName, y.Command.GetType().FullName);
-        }
-    }
-
-    private sealed class InMemoryCommandIdempotencyCache : ICommandIdempotencyCache
-    {
-        private readonly object _sync = new();
-        private readonly Dictionary<CommandId, CommandResult> _byCommandId = new();
-        private readonly Dictionary<IdempotencyKey, CommandResult> _byIdempotencyKey = new();
-
-        public bool TryGet(CommandId commandId, IdempotencyKey idempotencyKey, out CommandResult? result)
-        {
-            lock (_sync)
-            {
-                if (_byCommandId.TryGetValue(commandId, out CommandResult? commandResult))
-                {
-                    result = commandResult;
-                    return true;
-                }
-
-                if (_byIdempotencyKey.TryGetValue(idempotencyKey, out CommandResult? keyResult))
-                {
-                    result = keyResult;
-                    return true;
-                }
-            }
-
-            result = null;
-            return false;
-        }
-
-        public void Store(CommandId commandId, IdempotencyKey idempotencyKey, CommandResult result)
-        {
-            if (result is null)
-            {
-                throw new ArgumentNullException(nameof(result));
-            }
-
-            lock (_sync)
-            {
-                _byCommandId[commandId] = result;
-                _byIdempotencyKey[idempotencyKey] = result;
-            }
         }
     }
 }

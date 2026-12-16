@@ -535,6 +535,22 @@ public sealed class CommitCoordinatorTests
     }
 
     [Fact]
+    public void Commit_SameCommandIdRepeatedWithEventlessResult_ReturnsStoredResultWithoutReexecutingHandler()
+    {
+        TestCommand command = Command(1);
+        StubHandler<TestCommand> handler = new((c, _) => Accepted(c.Id, 3));
+        CommitCoordinator coordinator = CreateCoordinator(
+            RegistryWith(handler),
+            ProviderFor(Envelope(command.Id)));
+
+        CommitCommand(coordinator, Tick, command);
+        CommitBatchResult replayBatch = CommitCommand(coordinator, Tick, command);
+
+        Assert.Equal(Accepted(command.Id, 3), Assert.Single(replayBatch.Results));
+        Assert.Equal(1, handler.CallCount);
+    }
+
+    [Fact]
     public void Commit_DifferentCommandIdSameIdempotencyKey_ReturnsCachedResultWithoutReexecutingHandler()
     {
         TestCommand first = Command(1);
@@ -790,6 +806,20 @@ public sealed class CommitCoordinatorTests
                 options: new CommitCoordinatorOptions { CommitPhaseOrdinal = -1 }));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void CommitCoordinator_NonPositiveIdempotencyRetentionTicks_ThrowsArgumentOutOfRangeException(
+        int retentionTicks)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new CommitCoordinator(
+                WorldA,
+                new CommandHandlerRegistry(),
+                new TestEnvelopeProvider(),
+                options: new CommitCoordinatorOptions { IdempotencyRetentionTicks = retentionTicks }));
+    }
+
     [Fact]
     public void Commit_NullBufferList_ThrowsArgumentNullException()
     {
@@ -953,6 +983,149 @@ public sealed class CommitCoordinatorTests
 
         Assert.Equal(1, laterBatch.AcceptedCount);
         Assert.Equal(new CommandContext(WorldA, Tick + 1, Issuer, DefaultCausality, true), handler.ObservedContexts[1]);
+    }
+
+    [Fact]
+    public void Commit_SameCommandWithEnvelopeForLaterTick_ExecutesHandlerAgain()
+    {
+        TestCommand command = Command(1);
+        StubHandler<TestCommand> handler = new();
+        TestEnvelopeProvider provider = ProviderFor(Envelope(command.Id));
+        CommitCoordinator coordinator = CreateCoordinator(RegistryWith(handler), provider);
+
+        CommitOnConsecutiveTicks(coordinator, provider, command, retargetEnvelopeForLaterTick: true);
+
+        Assert.Equal(2, handler.CallCount);
+    }
+
+    [Fact]
+    public void Commit_SameCommandWithEnvelopeForLaterTick_PublishesEventsAgain()
+    {
+        TestCommand command = Command(1);
+        EventEnvelope eventEnvelope = Event(20);
+        StubHandler<TestCommand> handler = new((c, _) => Accepted(c.Id, 2, new[] { eventEnvelope }));
+        TestEnvelopeProvider provider = ProviderFor(Envelope(command.Id));
+        CommitCoordinator coordinator = CreateCoordinator(RegistryWith(handler), provider);
+
+        (_, CommitBatchResult laterBatch) = CommitOnConsecutiveTicks(
+            coordinator, provider, command, retargetEnvelopeForLaterTick: true);
+
+        Assert.Equal(new[] { eventEnvelope.Id }, laterBatch.PublishedEvents.ToArray());
+    }
+
+    [Fact]
+    public void Commit_SameCommandWithOriginalEnvelopeOnLaterTick_RejectsAsStaleWithoutReexecutingHandler()
+    {
+        TestCommand command = Command(1);
+        StubHandler<TestCommand> handler = new();
+        TestEnvelopeProvider provider = ProviderFor(Envelope(command.Id));
+        CommitCoordinator coordinator = CreateCoordinator(RegistryWith(handler), provider);
+
+        (_, CommitBatchResult laterBatch) = CommitOnConsecutiveTicks(
+            coordinator, provider, command, retargetEnvelopeForLaterTick: false);
+
+        CommandResult later = Assert.Single(laterBatch.Results);
+        Assert.Equal(ErrorCode.ValidationFailed, later.ErrorCode);
+        Assert.Equal(1, handler.CallCount);
+        Assert.Empty(laterBatch.PublishedEvents);
+    }
+
+    [Fact]
+    public void Commit_SameIdempotencyKeyOnLaterTick_ExecutesHandlerForTheNewCommand()
+    {
+        TestCommand first = Command(1);
+        TestCommand second = Command(2);
+        IdempotencyKey sharedKey = new("shared-key");
+        StubHandler<TestCommand> handler = new();
+        TestEnvelopeProvider provider = ProviderFor(
+            Envelope(first.Id, idempotencyKey: sharedKey),
+            Envelope(second.Id, idempotencyKey: sharedKey, targetTick: Tick + 1));
+        CommitCoordinator coordinator = CreateCoordinator(RegistryWith(handler), provider);
+
+        CommitCommand(coordinator, Tick, first);
+        CommitBatchResult laterBatch = CommitCommand(coordinator, Tick + 1, second);
+
+        Assert.Equal(second.Id, Assert.Single(laterBatch.Results).CommandId);
+    }
+
+    [Fact]
+    public void Commit_SameCommandOnNextTickWithTwoTickWindow_ReturnsCachedResultWithoutReexecutingHandler()
+    {
+        TestCommand command = Command(1);
+        StubHandler<TestCommand> handler = new();
+        TestEnvelopeProvider provider = ProviderFor(Envelope(command.Id));
+        CommitCoordinator coordinator = CreateCoordinator(
+            RegistryWith(handler),
+            provider,
+            options: new CommitCoordinatorOptions { IdempotencyRetentionTicks = 2 });
+
+        CommitOnConsecutiveTicks(coordinator, provider, command, retargetEnvelopeForLaterTick: true);
+
+        Assert.Equal(1, handler.CallCount);
+    }
+
+    [Fact]
+    public void Commit_SameCommandTwoTicksLaterWithTwoTickWindow_ExecutesHandlerAgain()
+    {
+        TestCommand command = Command(1);
+        StubHandler<TestCommand> handler = new();
+        TestEnvelopeProvider provider = ProviderFor(Envelope(command.Id));
+        CommitCoordinator coordinator = CreateCoordinator(
+            RegistryWith(handler),
+            provider,
+            options: new CommitCoordinatorOptions { IdempotencyRetentionTicks = 2 });
+
+        CommitCommand(coordinator, Tick, command);
+        provider.With(command.Id, Envelope(command.Id, targetTick: Tick + 2));
+        CommitCommand(coordinator, Tick + 2, command);
+
+        Assert.Equal(2, handler.CallCount);
+    }
+
+    [Fact]
+    public void Commit_SameCommandOnLaterTickWithInjectedCache_KeepsCachedResultWithoutReexecutingHandler()
+    {
+        TestCommand command = Command(1);
+        StubHandler<TestCommand> handler = new();
+        TestEnvelopeProvider provider = ProviderFor(Envelope(command.Id));
+        CommitCoordinator coordinator = CreateCoordinator(
+            RegistryWith(handler),
+            provider,
+            cache: new PreloadedIdempotencyCache());
+
+        CommitOnConsecutiveTicks(coordinator, provider, command, retargetEnvelopeForLaterTick: true);
+
+        Assert.Equal(1, handler.CallCount);
+    }
+
+    [Fact]
+    public void Commit_EveryCommitIncludingEmptyBatch_ReportsItsTickToTickBoundedCache()
+    {
+        TickRecordingCache cache = new();
+        CommitCoordinator coordinator = CreateCoordinator(
+            RegistryWith(new StubHandler<TestCommand>()),
+            ProviderFor(Envelope(Id(1))),
+            cache: cache);
+
+        CommitCommand(coordinator, Tick, Command(1));
+        coordinator.Commit(Tick + 1, Array.Empty<IntentBuffer>());
+
+        Assert.Equal(new long[] { Tick, Tick + 1 }, cache.ReportedTicks.ToArray());
+    }
+
+    private static (CommitBatchResult FirstBatch, CommitBatchResult LaterBatch) CommitOnConsecutiveTicks(
+        CommitCoordinator coordinator,
+        TestEnvelopeProvider provider,
+        ICommand command,
+        bool retargetEnvelopeForLaterTick)
+    {
+        CommitBatchResult firstBatch = CommitCommand(coordinator, Tick, command);
+        if (retargetEnvelopeForLaterTick)
+        {
+            provider.With(command.Id, Envelope(command.Id, targetTick: Tick + 1));
+        }
+
+        return (firstBatch, CommitCommand(coordinator, Tick + 1, command));
     }
 
     private static CommitBatchResult RunMultiBufferCommit(
@@ -1234,6 +1407,29 @@ public sealed class CommitCoordinatorTests
         public void Store(CommandId commandId, IdempotencyKey idempotencyKey, CommandResult result)
         {
             _byCommandId[commandId] = result;
+        }
+    }
+
+    private sealed class TickRecordingCache : ITickBoundedCommandIdempotencyCache
+    {
+        private readonly TickWindowCommandIdempotencyCache _inner = new();
+
+        public List<long> ReportedTicks { get; } = new();
+
+        public bool TryGet(CommandId commandId, IdempotencyKey idempotencyKey, out CommandResult? result)
+        {
+            return _inner.TryGet(commandId, idempotencyKey, out result);
+        }
+
+        public void Store(CommandId commandId, IdempotencyKey idempotencyKey, CommandResult result)
+        {
+            _inner.Store(commandId, idempotencyKey, result);
+        }
+
+        public void EvictExpired(long tick)
+        {
+            ReportedTicks.Add(tick);
+            _inner.EvictExpired(tick);
         }
     }
 }

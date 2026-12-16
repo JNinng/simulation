@@ -133,4 +133,4 @@ public sealed record CommitBatchSummary(long Tick, int AcceptedCount, int Reject
 // ICommitCoordinator 定义于 Gsr.Runtime.Commands，因为它消费 Scheduling IntentBuffer。
 ```
 
-`IntentBuffer` 只允许创建它的 Processor 写；Freeze 后不可修改。CommitCoordinator 先冻结所有 Buffer，再排序和验证。一个 Command 的 Result 要包含 Success/Rejected/Conflict/Error 和其 IdempotencyKey；拒绝的命令不改变领域状态，不发布 success event。
+`IntentBuffer` 只允许创建它的 Processor 写；Freeze 后不可修改。CommitCoordinator 先冻结所有 Buffer，再排序和验证。一个 Command 的 Result 要包含 Success/Rejected/Conflict/Error 和其 IdempotencyKey；拒绝的命令不改变领域状态，不发布 success event。已接受命令的结果只在幂等保留窗口内用于识别重放：窗口为 `CommitCoordinatorOptions.IdempotencyRetentionTicks` 个提交 tick（默认 1），窗口外再次出现的相同 CommandId/IdempotencyKey 作为新命令执行（ADR-024）。

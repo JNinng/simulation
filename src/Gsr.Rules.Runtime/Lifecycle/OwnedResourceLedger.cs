@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Globalization;
 using Gsr.Abstractions.Identity;
 using Gsr.Abstractions.Lifecycle;
@@ -154,6 +155,51 @@ public sealed class OwnedResourceLedger
         }
     }
 
+    /// <summary>Validates each key of an owned-resource list with one lock acquisition.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal Result<Unit> ValidateAdds(
+        StableId ownerInstanceId,
+        IReadOnlyList<OwnedResourceKey> resources)
+    {
+        lock (_sync)
+        {
+            if (resources.Count == 0)
+            {
+                return Result<Unit>.Success(Unit.Value);
+            }
+
+            if (_owners.TryGetValue(ownerInstanceId, out OwnerEntry? entry) &&
+                entry.Cleaned.Count == 0)
+            {
+                bool allPresent = true;
+                for (int index = 0; index < resources.Count; index++)
+                {
+                    if (!entry.Owned.Contains(resources[index]))
+                    {
+                        allPresent = false;
+                        break;
+                    }
+                }
+
+                if (allPresent)
+                {
+                    return Result<Unit>.Success(Unit.Value);
+                }
+            }
+
+            for (int index = 0; index < resources.Count; index++)
+            {
+                Result<Unit> validation = ValidateAddLocked(resources[index]);
+                if (!validation.IsSuccess)
+                {
+                    return validation;
+                }
+            }
+
+            return Result<Unit>.Success(Unit.Value);
+        }
+    }
+
     /// <summary>Removes one owned resource key idempotently. Unknown keys succeed without side effects.</summary>
     public Result<Unit> Remove(OwnedResourceKey key)
     {
@@ -266,9 +312,48 @@ public sealed class OwnedResourceLedger
             return instanceValidation;
         }
 
+        return RegisterOwnedResourcesCore(instance);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal Result<Unit> RegisterOwnedResourcesValidated(RuleInstanceRecord instance)
+    {
+        if (instance is null)
+        {
+            return Result<Unit>.Failure(new GsrError(
+                ErrorCode.InvalidArgument,
+                "Rule instance record is null."));
+        }
+
+        return RegisterOwnedResourcesCore(instance);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private Result<Unit> RegisterOwnedResourcesCore(RuleInstanceRecord instance)
+    {
         lock (_sync)
         {
-            IReadOnlyList<OwnedResourceKey> resources = instance!.OwnedResources;
+            IReadOnlyList<OwnedResourceKey> resources = instance.OwnedResources;
+            if (_owners.TryGetValue(instance.InstanceId, out OwnerEntry? existingEntry) &&
+                existingEntry.State == OwnedResourceLedgerState.Active &&
+                existingEntry.Cleaned.Count == 0)
+            {
+                bool allPresent = true;
+                for (int index = 0; index < resources.Count; index++)
+                {
+                    if (!existingEntry.Owned.Contains(resources[index]))
+                    {
+                        allPresent = false;
+                        break;
+                    }
+                }
+
+                if (allPresent)
+                {
+                    return Result<Unit>.Success(Unit.Value);
+                }
+            }
+
             for (int index = 0; index < resources.Count; index++)
             {
                 OwnedResourceKey key = resources[index];

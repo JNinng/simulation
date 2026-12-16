@@ -1,5 +1,8 @@
+using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using Gsr.Abstractions.Commands;
@@ -176,43 +179,152 @@ public sealed record RuleActionBatch(
     IReadOnlyList<ICommand> Commands,
     IReadOnlyList<OwnedResourceIntent> ResourceIntents)
 {
-    private readonly IReadOnlyList<ICommand>? _commands =
-        Commands is null ? Array.Empty<ICommand>() : Array.AsReadOnly(Commands.ToArray());
+    private static readonly IReadOnlyList<ICommand> EmptyCommands = Array.AsReadOnly(Array.Empty<ICommand>());
+    private static readonly IReadOnlyList<OwnedResourceIntent> EmptyResourceIntents =
+        Array.AsReadOnly(Array.Empty<OwnedResourceIntent>());
+    private static readonly IReadOnlyList<RuleActionCommandSource> EmptyCommandSources =
+        Array.AsReadOnly(Array.Empty<RuleActionCommandSource>());
+
+    private readonly IReadOnlyList<ICommand>? _commands = CopyList(Commands, EmptyCommands);
     private readonly IReadOnlyList<OwnedResourceIntent>? _resourceIntents =
-        ResourceIntents is null
-            ? Array.Empty<OwnedResourceIntent>()
-            : Array.AsReadOnly(ResourceIntents.ToArray());
-    private readonly IReadOnlyList<RuleActionCommandSource>? _commandSources = Array.Empty<RuleActionCommandSource>();
+        CopyList(ResourceIntents, EmptyResourceIntents);
+    private readonly StableId _batchId = BatchId;
+    private readonly string _idempotencyKey = IdempotencyKey;
+    private readonly IReadOnlyList<RuleActionCommandSource>? _commandSources = EmptyCommandSources;
+    private string _batchHash = string.Empty;
+    private bool _batchHashPending;
+    private bool _batchIdPending;
+    private StableId _batchIdParent;
+    private ulong _batchIdOrdinal;
+    private bool _idempotencyKeyPending;
+    private long _idempotencyActivationCount;
+
+    public StableId BatchId
+    {
+        get => _batchIdPending
+            ? DeriveActionBatchId(_batchIdParent, _batchIdOrdinal)
+            : _batchId;
+        init
+        {
+            _batchId = value;
+            _batchIdPending = false;
+        }
+    }
+
+    public string IdempotencyKey
+    {
+        get => _idempotencyKeyPending
+            ? BuildIdempotencyKey(RuleInstanceId, _idempotencyActivationCount)
+            : _idempotencyKey;
+        init
+        {
+            _idempotencyKey = value;
+            _idempotencyKeyPending = false;
+        }
+    }
 
     public IReadOnlyList<ICommand> Commands
     {
         get => _commands!;
-        init => _commands = value is null ? Array.Empty<ICommand>() : Array.AsReadOnly(value.ToArray());
+        init => _commands = CopyList(value, EmptyCommands);
     }
 
     public IReadOnlyList<OwnedResourceIntent> ResourceIntents
     {
         get => _resourceIntents!;
-        init => _resourceIntents = value is null
-            ? Array.Empty<OwnedResourceIntent>()
-            : Array.AsReadOnly(value.ToArray());
+        init => _resourceIntents = CopyList(value, EmptyResourceIntents);
     }
 
     public IReadOnlyList<RuleActionCommandSource> CommandSources
     {
         get => _commandSources!;
-        init => _commandSources = value is null
-            ? Array.Empty<RuleActionCommandSource>()
-            : Array.AsReadOnly(value.ToArray());
+        init => _commandSources = CopyList(value, EmptyCommandSources);
     }
 
     public RuleActionBatchBudget Budget { get; init; } = RuleActionBatchBudget.Empty;
 
-    public string BatchHash { get; init; } = string.Empty;
+    public string BatchHash
+    {
+        get => _batchHashPending ? ComputeBatchHash(this) : _batchHash;
+        init
+        {
+            _batchHash = value;
+            _batchHashPending = false;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void MarkBatchHashPending() => _batchHashPending = true;
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void MarkBatchIdPending(StableId parentId, ulong ordinal)
+    {
+        _batchIdParent = parentId;
+        _batchIdOrdinal = ordinal;
+        _batchIdPending = true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void MarkIdempotencyKeyPending(long activationCount)
+    {
+        _idempotencyActivationCount = activationCount;
+        _idempotencyKeyPending = true;
+    }
+
+    private static string BuildIdempotencyKey(StableId instanceId, long activationCount)
+    {
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"rule-batch:{instanceId.High:x16}:{instanceId.Low:x16}:{activationCount}");
+    }
+
+    private static StableId DeriveActionBatchId(StableId parentId, ulong ordinal)
+    {
+        ReadOnlySpan<byte> domain = "GSR-STABLE-ID"u8;
+        ReadOnlySpan<byte> ns = "gsr.rule.action-batch"u8;
+        Span<byte> input = stackalloc byte[13 + sizeof(int) + 16 + sizeof(int) + 21 + sizeof(ulong)];
+        int offset = 0;
+        domain.CopyTo(input.Slice(offset, 13));
+        offset += 13;
+        BinaryPrimitives.WriteInt32LittleEndian(input.Slice(offset, sizeof(int)), StableIdDerivation.AlgorithmVersion);
+        offset += sizeof(int);
+        BinaryPrimitives.WriteUInt64LittleEndian(input.Slice(offset, sizeof(ulong)), parentId.High);
+        offset += sizeof(ulong);
+        BinaryPrimitives.WriteUInt64LittleEndian(input.Slice(offset, sizeof(ulong)), parentId.Low);
+        offset += sizeof(ulong);
+        BinaryPrimitives.WriteInt32LittleEndian(input.Slice(offset, sizeof(int)), ns.Length);
+        offset += sizeof(int);
+        ns.CopyTo(input.Slice(offset, ns.Length));
+        offset += ns.Length;
+        BinaryPrimitives.WriteUInt64LittleEndian(input.Slice(offset, sizeof(ulong)), ordinal);
+
+        Span<byte> digest = stackalloc byte[32];
+        SHA256.HashData(input, digest);
+        ulong high = BinaryPrimitives.ReadUInt64LittleEndian(digest.Slice(0, sizeof(ulong)));
+        ulong low = BinaryPrimitives.ReadUInt64LittleEndian(digest.Slice(sizeof(ulong), sizeof(ulong)));
+        return new StableId(high, low);
+    }
 
     public int BatchOrdinal { get; init; }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static IReadOnlyList<T> CopyList<T>(IReadOnlyList<T>? source, IReadOnlyList<T> empty)
+    {
+        if (source is null || source.Count == 0)
+        {
+            return empty;
+        }
+
+        if (source is ITrustedReadOnlyList)
+        {
+            return source;
+        }
+
+        return Array.AsReadOnly(source.ToArray());
+    }
+
     /// <summary>Computes the deterministic version token used as the instance CAS token in batch validation.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static long ComputeInstanceVersion(RuleInstanceRecord? instance)
     {
         if (instance is null)
@@ -253,6 +365,7 @@ public sealed record RuleActionBatch(
     }
 
     /// <summary>Computes the deterministic SHA-256 hash of an action batch's canonical content.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static string ComputeBatchHash(RuleActionBatch? batch)
     {
         if (batch is null)
@@ -260,136 +373,171 @@ public sealed record RuleActionBatch(
             return string.Empty;
         }
 
-        CanonicalWriter writer = new();
-        writer.WriteString("GSR-RULE-ACTION-BATCH");
-        writer.WriteInt32(1);
-        writer.WriteStableId(batch.BatchId);
-        writer.WriteStableId(batch.RuleInstanceId);
-        writer.WriteString(batch.DefinitionHash);
-        writer.WriteInt64(batch.ExpectedInstanceVersion);
-        writer.WriteStableId(batch.Causality.Value);
-        writer.WriteBoolean(batch.ParentEvent.HasValue);
-        if (batch.ParentEvent is { } parentEvent)
+        Span<byte> initial = stackalloc byte[512];
+        CanonicalWriter writer = new(initial);
+        try
         {
-            writer.WriteStableId(parentEvent.Value);
-        }
-
-        writer.WriteUInt16(batch.CausalDepth);
-        writer.WriteString(batch.IdempotencyKey);
-        writer.WriteInt32(batch.ReservedCommandBudget);
-        writer.WriteInt32(batch.BatchOrdinal);
-
-        writer.WriteInt32(batch.Commands.Count);
-        for (int index = 0; index < batch.Commands.Count; index++)
-        {
-            ICommand command = batch.Commands[index];
-            if (command is null)
+            writer.WriteString("GSR-RULE-ACTION-BATCH");
+            writer.WriteInt32(1);
+            writer.WriteStableId(batch.BatchId);
+            writer.WriteStableId(batch.RuleInstanceId);
+            writer.WriteString(batch.DefinitionHash);
+            writer.WriteInt64(batch.ExpectedInstanceVersion);
+            writer.WriteStableId(batch.Causality.Value);
+            writer.WriteBoolean(batch.ParentEvent.HasValue);
+            if (batch.ParentEvent is { } parentEvent)
             {
-                writer.WriteByte(0);
-                continue;
+                writer.WriteStableId(parentEvent.Value);
             }
 
-            writer.WriteByte(1);
-            writer.WriteStableId(command.Id.Value);
-            writer.WriteString(command.Schema.Value);
-            writer.WriteInt32(command.SchemaVersion);
-            writer.WriteString(command.GetType().FullName ?? string.Empty);
-        }
+            writer.WriteUInt16(batch.CausalDepth);
+            writer.WriteString(batch.IdempotencyKey);
+            writer.WriteInt32(batch.ReservedCommandBudget);
+            writer.WriteInt32(batch.BatchOrdinal);
 
-        writer.WriteInt32(batch.CommandSources.Count);
-        for (int index = 0; index < batch.CommandSources.Count; index++)
-        {
-            RuleActionCommandSource? source = batch.CommandSources[index];
-            if (source is null)
+            writer.WriteInt32(batch.Commands.Count);
+            for (int index = 0; index < batch.Commands.Count; index++)
             {
-                writer.WriteByte(0);
-                continue;
+                ICommand? command = batch.Commands[index];
+                if (command is null)
+                {
+                    writer.WriteByte(0);
+                    continue;
+                }
+
+                writer.WriteByte(1);
+                writer.WriteStableId(command.Id.Value);
+                writer.WriteString(command.Schema.Value);
+                writer.WriteInt32(command.SchemaVersion);
+                writer.WriteString(command.GetType().FullName ?? string.Empty);
             }
 
-            writer.WriteByte(1);
-            writer.WriteInt32(source.CommandOrdinal);
-            writer.WriteInt32(source.ActionOrdinal);
-            writer.WriteString(source.ActionKind.Value);
-            writer.WriteObjectRef(source.Target);
-        }
-
-        writer.WriteInt32(batch.ResourceIntents.Count);
-        for (int index = 0; index < batch.ResourceIntents.Count; index++)
-        {
-            OwnedResourceIntent? intent = batch.ResourceIntents[index];
-            if (intent is null)
+            writer.WriteInt32(batch.CommandSources.Count);
+            for (int index = 0; index < batch.CommandSources.Count; index++)
             {
-                writer.WriteByte(0);
-                continue;
+                RuleActionCommandSource? source = batch.CommandSources[index];
+                if (source is null)
+                {
+                    writer.WriteByte(0);
+                    continue;
+                }
+
+                writer.WriteByte(1);
+                writer.WriteInt32(source.CommandOrdinal);
+                writer.WriteInt32(source.ActionOrdinal);
+                writer.WriteString(source.ActionKind.Value);
+                writer.WriteObjectRef(source.Target);
             }
 
-            writer.WriteByte(1);
-            writer.WriteByte((byte)intent.Operation);
-            writer.WriteOwnedResourceKey(intent.Key);
+            writer.WriteInt32(batch.ResourceIntents.Count);
+            for (int index = 0; index < batch.ResourceIntents.Count; index++)
+            {
+                OwnedResourceIntent? intent = batch.ResourceIntents[index];
+                if (intent is null)
+                {
+                    writer.WriteByte(0);
+                    continue;
+                }
+
+                writer.WriteByte(1);
+                writer.WriteByte((byte)intent.Operation);
+                writer.WriteOwnedResourceKey(intent.Key);
+            }
+
+            writer.WriteInt32(batch.Budget.InstructionCap);
+            writer.WriteInt32(batch.Budget.TargetCap);
+            writer.WriteInt32(batch.Budget.CommandCap);
+            writer.WriteInt32(batch.Budget.EventCap);
+            writer.WriteUInt16(batch.Budget.CausalDepthCap);
+            writer.WriteInt32(batch.Budget.ActivationWindowCap);
+            writer.WriteInt32(batch.Budget.InstructionUsed);
+            writer.WriteInt32(batch.Budget.TargetCount);
+            writer.WriteInt32(batch.Budget.ActionCount);
+            writer.WriteInt32(batch.Budget.CommandCount);
+            writer.WriteInt32(batch.Budget.ResourceIntentCount);
+            writer.WriteInt32(batch.Budget.CausalDepth);
+
+            Span<byte> digest = stackalloc byte[32];
+            SHA256.HashData(writer.Written, digest);
+            Span<char> output = stackalloc char[71];
+            "sha256:".AsSpan().CopyTo(output);
+            const string Hex = "0123456789abcdef";
+            for (int index = 0; index < digest.Length; index++)
+            {
+                byte value = digest[index];
+                output[7 + (index * 2)] = Hex[value >> 4];
+                output[7 + (index * 2) + 1] = Hex[value & 0x0f];
+            }
+
+            return new string(output);
         }
-
-        writer.WriteInt32(batch.Budget.InstructionCap);
-        writer.WriteInt32(batch.Budget.TargetCap);
-        writer.WriteInt32(batch.Budget.CommandCap);
-        writer.WriteInt32(batch.Budget.EventCap);
-        writer.WriteUInt16(batch.Budget.CausalDepthCap);
-        writer.WriteInt32(batch.Budget.ActivationWindowCap);
-        writer.WriteInt32(batch.Budget.InstructionUsed);
-        writer.WriteInt32(batch.Budget.TargetCount);
-        writer.WriteInt32(batch.Budget.ActionCount);
-        writer.WriteInt32(batch.Budget.CommandCount);
-        writer.WriteInt32(batch.Budget.ResourceIntentCount);
-        writer.WriteInt32(batch.Budget.CausalDepth);
-
-        byte[] digest = SHA256.HashData(writer.ToArray());
-        return "sha256:" + Convert.ToHexString(digest).ToLowerInvariant();
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
     private struct Fnv1a64
     {
+        private const ulong OffsetBasis = 14695981039346656037UL;
+        private const ulong Prime = 1099511628211UL;
+
         public ulong Value { get; private set; }
 
         public Fnv1a64()
         {
-            Value = 14695981039346656037UL;
+            Value = OffsetBasis;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void AddByte(byte value)
         {
             Value ^= value;
-            Value *= 1099511628211UL;
+            Value *= Prime;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void AddInt32(int value)
         {
-            Span<byte> buffer = stackalloc byte[sizeof(int)];
-            BinaryPrimitives.WriteInt32LittleEndian(buffer, value);
-            for (int index = 0; index < buffer.Length; index++)
-            {
-                AddByte(buffer[index]);
-            }
+            uint bits = unchecked((uint)value);
+            Value ^= (byte)bits;
+            Value *= Prime;
+            Value ^= (byte)(bits >> 8);
+            Value *= Prime;
+            Value ^= (byte)(bits >> 16);
+            Value *= Prime;
+            Value ^= (byte)(bits >> 24);
+            Value *= Prime;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void AddInt64(long value)
         {
-            Span<byte> buffer = stackalloc byte[sizeof(long)];
-            BinaryPrimitives.WriteInt64LittleEndian(buffer, value);
-            for (int index = 0; index < buffer.Length; index++)
-            {
-                AddByte(buffer[index]);
-            }
+            AddUInt64(unchecked((ulong)value));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void AddUInt64(ulong value)
         {
-            Span<byte> buffer = stackalloc byte[sizeof(ulong)];
-            BinaryPrimitives.WriteUInt64LittleEndian(buffer, value);
-            for (int index = 0; index < buffer.Length; index++)
-            {
-                AddByte(buffer[index]);
-            }
+            Value ^= (byte)value;
+            Value *= Prime;
+            Value ^= (byte)(value >> 8);
+            Value *= Prime;
+            Value ^= (byte)(value >> 16);
+            Value *= Prime;
+            Value ^= (byte)(value >> 24);
+            Value *= Prime;
+            Value ^= (byte)(value >> 32);
+            Value *= Prime;
+            Value ^= (byte)(value >> 40);
+            Value *= Prime;
+            Value ^= (byte)(value >> 48);
+            Value *= Prime;
+            Value ^= (byte)(value >> 56);
+            Value *= Prime;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void AddString(string? value)
         {
             if (value is null)
@@ -399,14 +547,62 @@ public sealed record RuleActionBatch(
             }
 
             AddByte(1);
-            byte[] bytes = Encoding.UTF8.GetBytes(value);
-            AddInt32(bytes.Length);
-            for (int index = 0; index < bytes.Length; index++)
+            bool ascii = true;
+            for (int index = 0; index < value.Length; index++)
             {
-                AddByte(bytes[index]);
+                if (value[index] > 0x7f)
+                {
+                    ascii = false;
+                    break;
+                }
+            }
+
+            if (ascii)
+            {
+                AddInt32(value.Length);
+                for (int index = 0; index < value.Length; index++)
+                {
+                    AddByte((byte)value[index]);
+                }
+
+                return;
+            }
+
+            int byteCount = Encoding.UTF8.GetByteCount(value);
+            AddInt32(byteCount);
+            if (byteCount == 0)
+            {
+                return;
+            }
+
+            if (byteCount <= 256)
+            {
+                Span<byte> buffer = stackalloc byte[256];
+                Encoding.UTF8.GetBytes(value, buffer);
+                for (int index = 0; index < byteCount; index++)
+                {
+                    AddByte(buffer[index]);
+                }
+
+                return;
+            }
+
+            byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
+            try
+            {
+                Encoding.UTF8.GetBytes(value, rented);
+                for (int index = 0; index < byteCount; index++)
+                {
+                    AddByte(rented[index]);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void AddBytes(ReadOnlySpan<byte> bytes)
         {
             AddInt32(bytes.Length);
@@ -416,12 +612,14 @@ public sealed record RuleActionBatch(
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void AddStableId(StableId id)
         {
             AddUInt64(id.High);
             AddUInt64(id.Low);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void AddOptionalTimePoint(TimePoint? point)
         {
             AddByte(point.HasValue ? (byte)1 : (byte)0);
@@ -432,6 +630,7 @@ public sealed record RuleActionBatch(
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void AddOptionalObjectRef(ObjectRef? reference)
         {
             AddByte(reference.HasValue ? (byte)1 : (byte)0);
@@ -444,6 +643,7 @@ public sealed record RuleActionBatch(
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void AddOwnedResourceKey(OwnedResourceKey key)
         {
             AddStableId(key.OwnerInstanceId);
@@ -452,47 +652,101 @@ public sealed record RuleActionBatch(
         }
     }
 
-    private sealed class CanonicalWriter
+    private ref struct CanonicalWriter
     {
-        private readonly List<byte> _bytes = new();
+        private readonly Span<byte> _fixed;
+        private byte[]? _rented;
+        private int _position;
 
-        public void WriteByte(byte value) => _bytes.Add(value);
+        public CanonicalWriter(Span<byte> fixedBuffer)
+        {
+            _fixed = fixedBuffer;
+            _rented = null;
+            _position = 0;
+        }
 
-        public void WriteBoolean(bool value) => _bytes.Add(value ? (byte)1 : (byte)0);
+        public readonly ReadOnlySpan<byte> Written =>
+            _rented is null ? _fixed.Slice(0, _position) : _rented.AsSpan(0, _position);
+
+        private Span<byte> Buffer => _rented is null ? _fixed : _rented;
+
+        public void WriteByte(byte value)
+        {
+            Ensure(1);
+            Buffer[_position++] = value;
+        }
+
+        public void WriteBoolean(bool value) => WriteByte(value ? (byte)1 : (byte)0);
 
         public void WriteInt32(int value)
         {
-            Span<byte> buffer = stackalloc byte[sizeof(int)];
-            BinaryPrimitives.WriteInt32LittleEndian(buffer, value);
-            Append(buffer);
+            Ensure(sizeof(int));
+            BinaryPrimitives.WriteInt32LittleEndian(Buffer.Slice(_position), value);
+            _position += sizeof(int);
         }
 
         public void WriteUInt16(ushort value)
         {
-            Span<byte> buffer = stackalloc byte[sizeof(ushort)];
-            BinaryPrimitives.WriteUInt16LittleEndian(buffer, value);
-            Append(buffer);
+            Ensure(sizeof(ushort));
+            BinaryPrimitives.WriteUInt16LittleEndian(Buffer.Slice(_position), value);
+            _position += sizeof(ushort);
         }
 
         public void WriteInt64(long value)
         {
-            Span<byte> buffer = stackalloc byte[sizeof(long)];
-            BinaryPrimitives.WriteInt64LittleEndian(buffer, value);
-            Append(buffer);
+            Ensure(sizeof(long));
+            BinaryPrimitives.WriteInt64LittleEndian(Buffer.Slice(_position), value);
+            _position += sizeof(long);
         }
 
         public void WriteString(string? value)
         {
             if (value is null)
             {
-                _bytes.Add(0);
+                WriteByte(0);
                 return;
             }
 
-            _bytes.Add(1);
-            byte[] encoded = Encoding.UTF8.GetBytes(value);
-            WriteInt32(encoded.Length);
-            Append(encoded);
+            WriteByte(1);
+            bool ascii = true;
+            for (int index = 0; index < value.Length; index++)
+            {
+                if (value[index] > 0x7f)
+                {
+                    ascii = false;
+                    break;
+                }
+            }
+
+            if (ascii)
+            {
+                WriteInt32(value.Length);
+                if (value.Length == 0)
+                {
+                    return;
+                }
+
+                Ensure(value.Length);
+                Span<byte> destination = Buffer.Slice(_position, value.Length);
+                for (int index = 0; index < value.Length; index++)
+                {
+                    destination[index] = (byte)value[index];
+                }
+
+                _position += value.Length;
+                return;
+            }
+
+            int byteCount = Encoding.UTF8.GetByteCount(value);
+            WriteInt32(byteCount);
+            if (byteCount == 0)
+            {
+                return;
+            }
+
+            Ensure(byteCount);
+            int written = Encoding.UTF8.GetBytes(value, Buffer.Slice(_position, byteCount));
+            _position += written;
         }
 
         public void WriteStableId(StableId id)
@@ -515,16 +769,61 @@ public sealed record RuleActionBatch(
             WriteStableId(key.ResourceId);
         }
 
-        public byte[] ToArray() => _bytes.ToArray();
-
-        private void Append(ReadOnlySpan<byte> value)
+        public void Dispose()
         {
-            for (int index = 0; index < value.Length; index++)
+            if (_rented is not null)
             {
-                _bytes.Add(value[index]);
+                ArrayPool<byte>.Shared.Return(_rented);
+                _rented = null;
             }
         }
+
+        private void Ensure(int additional)
+        {
+            if (_position + additional <= Buffer.Length)
+            {
+                return;
+            }
+
+            int required = _position + additional;
+            byte[] rented = ArrayPool<byte>.Shared.Rent(Math.Max(required, 1024));
+            Written.CopyTo(rented);
+            if (_rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(_rented);
+            }
+
+            _rented = rented;
+        }
     }
+}
+
+internal interface ITrustedReadOnlyList
+{
+}
+
+internal sealed class TrustedReadOnlyList<T> : IReadOnlyList<T>, ITrustedReadOnlyList
+{
+    private readonly T[] _items;
+
+    public TrustedReadOnlyList(T[] items)
+    {
+        _items = items;
+    }
+
+    public int Count => _items.Length;
+
+    public T this[int index] => _items[index];
+
+    public IEnumerator<T> GetEnumerator()
+    {
+        for (int index = 0; index < _items.Length; index++)
+        {
+            yield return _items[index];
+        }
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
 /// <summary>Outcome of one action batch commit attempt, including per-command results and committed resources.</summary>
@@ -535,10 +834,13 @@ public sealed record RuleActionBatchResult(
     IReadOnlyList<CommandResult> CommandResults,
     IReadOnlyList<OwnedResourceKey> CommittedOwnedResources)
 {
+    internal static readonly IReadOnlyList<RuleDiagnostic> EmptyDiagnostics =
+        Array.Empty<RuleDiagnostic>();
+
     public int EventCount { get; init; }
 
     public IReadOnlyList<RuleDiagnostic> Diagnostics { get; init; } =
-        Array.AsReadOnly(Array.Empty<RuleDiagnostic>());
+        EmptyDiagnostics;
 }
 
 /// <summary>Strongly typed commit port for one action batch.</summary>
@@ -555,6 +857,12 @@ public interface IRuleActionBatchCommitter
 public sealed class RuleActionBatchCommitter : IRuleActionBatchCommitter
 {
     public const string DefaultProcessorId = "gsr.rules";
+
+    private static readonly IReadOnlyList<CommandResult> EmptyResults =
+        Array.AsReadOnly(Array.Empty<CommandResult>());
+
+    private static readonly IReadOnlyList<OwnedResourceKey> EmptyResources =
+        Array.AsReadOnly(Array.Empty<OwnedResourceKey>());
 
     private readonly ICommitCoordinator _coordinator;
     private readonly string _processorId;
@@ -580,6 +888,7 @@ public sealed class RuleActionBatchCommitter : IRuleActionBatchCommitter
         _partitionId = partitionId;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public RuleActionBatchResult Commit(RuleActionBatch batch, long tick)
     {
         if (batch is null)
@@ -696,26 +1005,45 @@ public sealed class RuleActionBatchCommitter : IRuleActionBatchCommitter
             };
         }
 
-        List<OwnedResourceKey> committedResources = new();
+        IReadOnlyList<OwnedResourceKey> committedResources;
+        int addCount = 0;
         for (int index = 0; index < batch.ResourceIntents.Count; index++)
         {
-            OwnedResourceIntent intent = batch.ResourceIntents[index];
-            if (intent.Operation == OwnedResourceOperation.Add)
+            if (batch.ResourceIntents[index].Operation == OwnedResourceOperation.Add)
             {
-                committedResources.Add(intent.Key);
+                addCount++;
             }
         }
 
-        CommandResult[] acceptedResults = commit.Results.ToArray();
+        if (addCount == 0)
+        {
+            committedResources = EmptyResources;
+        }
+        else
+        {
+            OwnedResourceKey[] resources = new OwnedResourceKey[addCount];
+            int destination = 0;
+            for (int index = 0; index < batch.ResourceIntents.Count; index++)
+            {
+                OwnedResourceIntent intent = batch.ResourceIntents[index];
+                if (intent.Operation == OwnedResourceOperation.Add)
+                {
+                    resources[destination++] = intent.Key;
+                }
+            }
+
+            committedResources = Array.AsReadOnly(resources);
+        }
+
         return new RuleActionBatchResult(
             true,
             ErrorCode.None,
             null,
-            Array.AsReadOnly(acceptedResults),
-            Array.AsReadOnly(committedResources.ToArray()))
+            commit.Results,
+            committedResources)
         {
             EventCount = eventCount,
-            Diagnostics = Array.AsReadOnly(Array.Empty<RuleDiagnostic>()),
+            Diagnostics = RuleActionBatchResult.EmptyDiagnostics,
         };
     }
 
@@ -725,8 +1053,8 @@ public sealed class RuleActionBatchCommitter : IRuleActionBatchCommitter
             false,
             errorCode,
             reason,
-            Array.AsReadOnly(Array.Empty<CommandResult>()),
-            Array.AsReadOnly(Array.Empty<OwnedResourceKey>()))
+            EmptyResults,
+            EmptyResources)
         {
             Diagnostics = Array.AsReadOnly(new[]
             {
@@ -748,12 +1076,44 @@ public sealed record RuleActionBatchValidationResult(
 /// </summary>
 public static class RuleActionBatchValidator
 {
+    private static readonly IReadOnlyList<RuleDiagnostic> EmptyDiagnostics =
+        Array.Empty<RuleDiagnostic>();
+
+    private static readonly RuleActionBatchValidationResult ValidResult = new(
+        true,
+        ErrorCode.None,
+        EmptyDiagnostics);
+
     public static RuleActionBatchValidationResult Validate(
         RuleActionBatch? batch,
         RuleInstanceRecord? instance,
         CompiledRulePlan? plan,
         in RuleEvaluationContext context,
         long tick)
+    {
+        return ValidateCore(batch, instance, plan, context, tick, null);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static RuleActionBatchValidationResult ValidateWithVersion(
+        RuleActionBatch? batch,
+        RuleInstanceRecord? instance,
+        CompiledRulePlan? plan,
+        in RuleEvaluationContext context,
+        long tick,
+        long expectedInstanceVersion)
+    {
+        return ValidateCore(batch, instance, plan, context, tick, expectedInstanceVersion);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static RuleActionBatchValidationResult ValidateCore(
+        RuleActionBatch? batch,
+        RuleInstanceRecord? instance,
+        CompiledRulePlan? plan,
+        in RuleEvaluationContext context,
+        long tick,
+        long? expectedInstanceVersion)
     {
         if (tick < 0)
         {
@@ -805,7 +1165,7 @@ public static class RuleActionBatchValidator
                 "Compiled rule plan hash is empty.", "/plan/planHash");
         }
 
-        long expectedVersion = RuleActionBatch.ComputeInstanceVersion(instance);
+        long expectedVersion = expectedInstanceVersion ?? RuleActionBatch.ComputeInstanceVersion(instance);
         if (batch.ExpectedInstanceVersion != expectedVersion)
         {
             return Failure(ErrorCode.ConcurrencyConflict,
@@ -893,14 +1253,44 @@ public static class RuleActionBatchValidator
             }
         }
 
-        return new RuleActionBatchValidationResult(
-            true,
-            ErrorCode.None,
-            Array.AsReadOnly(Array.Empty<RuleDiagnostic>()));
+        return ValidResult;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static Result<Unit> ValidateCommands(IReadOnlyList<ICommand> commands)
     {
+        if (commands.Count <= 8)
+        {
+            for (int index = 0; index < commands.Count; index++)
+            {
+                ICommand? command = commands[index];
+                if (command is null ||
+                    command.Id.IsEmpty ||
+                    string.IsNullOrWhiteSpace(command.Schema.Value) ||
+                    command.SchemaVersion <= 0)
+                {
+                    return Result<Unit>.Failure(new GsrError(
+                        ErrorCode.ValidationFailed,
+                        "Action batch contains an invalid command at index " +
+                        index.ToString(CultureInfo.InvariantCulture) + ".",
+                        $"Index={index}."));
+                }
+
+                for (int previousIndex = 0; previousIndex < index; previousIndex++)
+                {
+                    if (commands[previousIndex].Id.Equals(command.Id))
+                    {
+                        return Result<Unit>.Failure(new GsrError(
+                            ErrorCode.ValidationFailed,
+                            "Action batch contains a duplicated command identifier.",
+                            $"Index={index}."));
+                    }
+                }
+            }
+
+            return Result<Unit>.Success(Unit.Value);
+        }
+
         HashSet<CommandId> seen = new();
         for (int index = 0; index < commands.Count; index++)
         {
@@ -929,16 +1319,19 @@ public static class RuleActionBatchValidator
         return Result<Unit>.Success(Unit.Value);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static bool IsDefinedOperation(OwnedResourceOperation operation)
         => operation is OwnedResourceOperation.Add
             or OwnedResourceOperation.Remove
             or OwnedResourceOperation.Transfer;
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static bool IsValidOwnedResourceKey(OwnedResourceKey key)
         => !key.OwnerInstanceId.IsEmpty &&
             !string.IsNullOrWhiteSpace(key.ResourceKindId) &&
             !key.ResourceId.IsEmpty;
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static bool IsValidObjectRef(ObjectRef reference)
         => !reference.World.IsEmpty &&
             !string.IsNullOrWhiteSpace(reference.Kind.Value) &&

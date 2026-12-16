@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Buffers.Binary;
 using System.Globalization;
 using Gsr.Abstractions.Definitions;
@@ -432,6 +433,7 @@ public sealed class TriggerIndex : ITriggerIndex
     /// <see cref="StableId"/> order without duplicates. Unknown trigger kinds, empty identifiers, malformed
     /// signals, or unmatched keys return an empty list without throwing.
     /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public IReadOnlyList<StableId> FindCandidates(in TriggerSignal signal)
     {
         if (signal is null)
@@ -444,42 +446,26 @@ public sealed class TriggerIndex : ITriggerIndex
             return EmptyCandidates;
         }
 
-        SortedSet<StableId> candidates = new();
         lock (_sync)
         {
             switch (route)
             {
                 case EventRoute eventRoute:
-                    CollectCandidates(_state.EventIndex, eventRoute.Key, candidates);
-                    break;
+                    return FindCandidates(_state.EventIndex, eventRoute.Key);
                 case DependencyRoute dependencyRoute:
-                    CollectCandidates(_state.DependencyIndex, dependencyRoute.Key, candidates);
-                    break;
+                    return FindCandidates(_state.DependencyIndex, dependencyRoute.Key);
                 case RelationTypeRoute relationRoute:
-                    CollectCandidates(_state.RelationTypeIndex, relationRoute.RelationTypeId, candidates);
-                    break;
+                    return FindCandidates(_state.RelationTypeIndex, relationRoute.RelationTypeId);
                 case SpatialPlanRoute spatialRoute:
-                    CollectCandidates(_state.SpatialPlanIndex, spatialRoute.SpatialPlanId, candidates);
-                    break;
+                    return FindCandidates(_state.SpatialPlanIndex, spatialRoute.SpatialPlanId);
                 case TimerRoute timerRoute:
-                    CollectCandidates(_state.TimerIndex, timerRoute.Key, candidates);
-                    break;
+                    return FindCandidates(_state.TimerIndex, timerRoute.Key);
                 case ExplicitRoute explicitRoute:
-                    CollectCandidates(_state.ExplicitIndex, explicitRoute.ExplicitTriggerKey, candidates);
-                    break;
+                    return FindCandidates(_state.ExplicitIndex, explicitRoute.ExplicitTriggerKey);
                 default:
                     return EmptyCandidates;
             }
         }
-
-        if (candidates.Count == 0)
-        {
-            return EmptyCandidates;
-        }
-
-        StableId[] result = new StableId[candidates.Count];
-        candidates.CopyTo(result);
-        return Array.AsReadOnly(result);
     }
 
     /// <summary>
@@ -1097,12 +1083,12 @@ public sealed class TriggerIndex : ITriggerIndex
     }
 
     private static Result<long> ValidateRouteTable<TKey>(
-        Dictionary<TKey, Dictionary<StableId, int>> table,
+        Dictionary<TKey, RouteBucket> table,
         SortedDictionary<StableId, InstanceSubscriptions> instances)
         where TKey : notnull
     {
         long total = 0;
-        foreach (KeyValuePair<TKey, Dictionary<StableId, int>> bucket in table)
+        foreach (KeyValuePair<TKey, RouteBucket> bucket in table)
         {
             if (bucket.Value.Count == 0)
             {
@@ -1111,7 +1097,7 @@ public sealed class TriggerIndex : ITriggerIndex
                     "Trigger index contains an empty route bucket."));
             }
 
-            foreach (KeyValuePair<StableId, int> count in bucket.Value)
+            foreach (KeyValuePair<StableId, int> count in bucket.Value.Counts)
             {
                 if (count.Value <= 0)
                 {
@@ -1137,24 +1123,14 @@ public sealed class TriggerIndex : ITriggerIndex
         return Result<long>.Success(total);
     }
 
-    private static void CollectCandidates<TKey>(
-        Dictionary<TKey, Dictionary<StableId, int>> table,
-        TKey key,
-        SortedSet<StableId> candidates)
+    private static IReadOnlyList<StableId> FindCandidates<TKey>(
+        Dictionary<TKey, RouteBucket> table,
+        TKey key)
         where TKey : notnull
     {
-        if (!table.TryGetValue(key, out Dictionary<StableId, int>? counts))
-        {
-            return;
-        }
-
-        foreach (KeyValuePair<StableId, int> pair in counts)
-        {
-            if (pair.Value > 0)
-            {
-                candidates.Add(pair.Key);
-            }
-        }
+        return table.TryGetValue(key, out RouteBucket? bucket)
+            ? bucket.GetSnapshot()
+            : EmptyCandidates;
     }
 
     private static string FormatInstance(StableId instanceId)
@@ -1229,23 +1205,96 @@ public sealed class TriggerIndex : ITriggerIndex
             new(StringComparer.Ordinal);
     }
 
+    private sealed class RouteBucket
+    {
+        private readonly Dictionary<StableId, int> _counts = new();
+        private IReadOnlyList<StableId>? _snapshot;
+
+        public int Count => _counts.Count;
+
+        public Dictionary<StableId, int> Counts => _counts;
+
+        public void Increment(StableId instanceId)
+        {
+            _counts.TryGetValue(instanceId, out int count);
+            _counts[instanceId] = count + 1;
+            _snapshot = null;
+        }
+
+        public bool Decrement(StableId instanceId)
+        {
+            if (!_counts.TryGetValue(instanceId, out int count) || count <= 0)
+            {
+                return false;
+            }
+
+            if (count == 1)
+            {
+                _counts.Remove(instanceId);
+                _snapshot = null;
+                return _counts.Count == 0;
+            }
+
+            _counts[instanceId] = count - 1;
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public IReadOnlyList<StableId> GetSnapshot()
+        {
+            if (_snapshot is not null)
+            {
+                return _snapshot;
+            }
+
+            if (_counts.Count == 0)
+            {
+                return EmptyCandidates;
+            }
+
+            StableId[] keys = new StableId[_counts.Count];
+            int index = 0;
+            foreach (KeyValuePair<StableId, int> pair in _counts)
+            {
+                if (pair.Value > 0)
+                {
+                    keys[index++] = pair.Key;
+                }
+            }
+
+            if (index == 0)
+            {
+                return EmptyCandidates;
+            }
+
+            if (index != keys.Length)
+            {
+                Array.Resize(ref keys, index);
+            }
+
+            Array.Sort(keys);
+            _snapshot = Array.AsReadOnly(keys);
+            return _snapshot;
+        }
+    }
+
     private sealed class IndexState
     {
         public SortedDictionary<StableId, InstanceSubscriptions> Instances { get; } = new();
 
-        public Dictionary<EventRouteKey, Dictionary<StableId, int>> EventIndex { get; } = new();
+        public Dictionary<EventRouteKey, RouteBucket> EventIndex { get; } = new();
 
-        public Dictionary<DependencyRouteKey, Dictionary<StableId, int>> DependencyIndex { get; } = new();
+        public Dictionary<DependencyRouteKey, RouteBucket> DependencyIndex { get; } = new();
 
-        public Dictionary<string, Dictionary<StableId, int>> RelationTypeIndex { get; } =
+        public Dictionary<string, RouteBucket> RelationTypeIndex { get; } =
             new(StringComparer.Ordinal);
 
-        public Dictionary<string, Dictionary<StableId, int>> SpatialPlanIndex { get; } =
+        public Dictionary<string, RouteBucket> SpatialPlanIndex { get; } =
             new(StringComparer.Ordinal);
 
-        public Dictionary<TimerRouteKey, Dictionary<StableId, int>> TimerIndex { get; } = new();
+        public Dictionary<TimerRouteKey, RouteBucket> TimerIndex { get; } = new();
 
-        public Dictionary<string, Dictionary<StableId, int>> ExplicitIndex { get; } =
+        public Dictionary<string, RouteBucket> ExplicitIndex { get; } =
             new(StringComparer.Ordinal);
 
         public void EnsureInstance(StableId instanceId, bool isActive)
@@ -1417,45 +1466,34 @@ public sealed class TriggerIndex : ITriggerIndex
         }
 
         private static void IncrementBucket<TKey>(
-            Dictionary<TKey, Dictionary<StableId, int>> table,
+            Dictionary<TKey, RouteBucket> table,
             TKey key,
             StableId instanceId)
             where TKey : notnull
         {
-            if (!table.TryGetValue(key, out Dictionary<StableId, int>? counts))
+            if (!table.TryGetValue(key, out RouteBucket? bucket))
             {
-                counts = new Dictionary<StableId, int>();
-                table.Add(key, counts);
+                bucket = new RouteBucket();
+                table.Add(key, bucket);
             }
 
-            counts.TryGetValue(instanceId, out int count);
-            counts[instanceId] = count + 1;
+            bucket.Increment(instanceId);
         }
 
         private static void DecrementBucket<TKey>(
-            Dictionary<TKey, Dictionary<StableId, int>> table,
+            Dictionary<TKey, RouteBucket> table,
             TKey key,
             StableId instanceId)
             where TKey : notnull
         {
-            if (!table.TryGetValue(key, out Dictionary<StableId, int>? counts) ||
-                !counts.TryGetValue(instanceId, out int count) ||
-                count <= 0)
+            if (!table.TryGetValue(key, out RouteBucket? bucket))
             {
                 return;
             }
 
-            if (count == 1)
+            if (bucket.Decrement(instanceId))
             {
-                counts.Remove(instanceId);
-                if (counts.Count == 0)
-                {
-                    table.Remove(key);
-                }
-            }
-            else
-            {
-                counts[instanceId] = count - 1;
+                table.Remove(key);
             }
         }
     }

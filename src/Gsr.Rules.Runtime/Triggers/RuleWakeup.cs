@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -24,11 +26,15 @@ namespace Gsr.Rules.Runtime.Triggers
         public const string TimerResourceKindId = "gsr.time.timer";
 
         private const string SubscriptionDerivationDomain = "GSR-RULE-TRIGGER-SUBSCRIPTION\n";
+        private static ReadOnlySpan<byte> StableIdDomainLabel => "GSR-STABLE-ID"u8;
+        private static ReadOnlySpan<byte> SubscriptionNamespaceBytes => "gsr.rule.trigger-subscription"u8;
+        private static ReadOnlySpan<byte> SubscriptionDerivationDomainBytes => "GSR-RULE-TRIGGER-SUBSCRIPTION\n"u8;
 
         /// <summary>
         /// Creates the stable owned-resource key for one rule subscription. The resource identifier is derived
         /// deterministically from the owning instance and the stable subscription key.
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static Result<OwnedResourceKey> CreateSubscriptionKey(
             StableId ownerInstanceId,
             string stableSubscriptionKey)
@@ -48,19 +54,49 @@ namespace Gsr.Rules.Runtime.Triggers
             }
 
             ulong ordinal = ComputeSubscriptionOrdinal(stableSubscriptionKey);
-            Result<StableId> derived = StableIdDerivation.Derive(
-                ownerInstanceId,
-                SubscriptionResourceKindId,
-                ordinal);
-            if (!derived.IsSuccess)
+            return CreateSubscriptionKeyFromOrdinal(ownerInstanceId, ordinal);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        internal static Result<OwnedResourceKey> CreateSubscriptionKeyFromOrdinal(
+            StableId ownerInstanceId,
+            ulong ordinal)
+        {
+            Span<byte> buffer = stackalloc byte[13 + sizeof(int) + 16 + sizeof(int) + 32 + sizeof(ulong)];
+            int offset = 0;
+            StableIdDomainLabel.CopyTo(buffer.Slice(offset, 13));
+            offset += 13;
+            BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(offset, sizeof(int)), StableIdDerivation.AlgorithmVersion);
+            offset += sizeof(int);
+            BinaryPrimitives.WriteUInt64LittleEndian(buffer.Slice(offset, sizeof(ulong)), ownerInstanceId.High);
+            offset += sizeof(ulong);
+            BinaryPrimitives.WriteUInt64LittleEndian(buffer.Slice(offset, sizeof(ulong)), ownerInstanceId.Low);
+            offset += sizeof(ulong);
+            int namespaceLength = SubscriptionNamespaceBytes.Length;
+            BinaryPrimitives.WriteInt32LittleEndian(buffer.Slice(offset, sizeof(int)), namespaceLength);
+            offset += sizeof(int);
+            SubscriptionNamespaceBytes.CopyTo(buffer.Slice(offset, namespaceLength));
+            offset += namespaceLength;
+            BinaryPrimitives.WriteUInt64LittleEndian(buffer.Slice(offset, sizeof(ulong)), ordinal);
+            offset += sizeof(ulong);
+            Span<byte> input = buffer.Slice(0, offset);
+
+            Span<byte> digest = stackalloc byte[32];
+            SHA256.HashData(input, digest);
+            ulong high = BinaryPrimitives.ReadUInt64LittleEndian(digest.Slice(0, sizeof(ulong)));
+            ulong low = BinaryPrimitives.ReadUInt64LittleEndian(digest.Slice(sizeof(ulong), sizeof(ulong)));
+            StableId derived = new(high, low);
+            if (derived.IsEmpty)
             {
-                return Result<OwnedResourceKey>.Failure(derived.Error);
+                return Result<OwnedResourceKey>.Failure(new GsrError(
+                    ErrorCode.InternalError,
+                    "StableId derivation produced an empty identifier."));
             }
 
             return Result<OwnedResourceKey>.Success(new OwnedResourceKey(
                 ownerInstanceId,
                 SubscriptionResourceKindId,
-                derived.Value));
+                derived));
         }
 
         /// <summary>Creates the owned-resource key for a timer owned by a rule instance.</summary>
@@ -257,6 +293,76 @@ namespace Gsr.Rules.Runtime.Triggers
                 Array.AsReadOnly(SortCopy(validated.Value)));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        internal static Result<IReadOnlyList<OwnedResourceKey>> SortForEvaluation(
+            IReadOnlyList<OwnedResourceKey>? resources)
+        {
+            if (resources is null)
+            {
+                return Result<IReadOnlyList<OwnedResourceKey>>.Failure(new GsrError(
+                    ErrorCode.ValidationFailed,
+                    "Owned resource list is null."));
+            }
+
+            int count = resources.Count;
+            if (count == 0)
+            {
+                return Result<IReadOnlyList<OwnedResourceKey>>.Success(resources);
+            }
+
+            bool alreadySorted = true;
+            for (int index = 0; index < count; index++)
+            {
+                OwnedResourceKey resource = resources[index];
+                Result<Unit> validation = ValidateResource(resource);
+                if (!validation.IsSuccess)
+                {
+                    return Result<IReadOnlyList<OwnedResourceKey>>.Failure(validation.Error);
+                }
+
+                for (int previousIndex = 0; previousIndex < index; previousIndex++)
+                {
+                    if (resources[previousIndex] == resource)
+                    {
+                        return Result<IReadOnlyList<OwnedResourceKey>>.Failure(new GsrError(
+                            ErrorCode.ValidationFailed,
+                            "Owned resource list contains a duplicate key.",
+                            $"Index={index}; ResourceKind={resource.ResourceKindId}."));
+                    }
+                }
+
+                if (index > 0)
+                {
+                    if (resource.OwnerInstanceId != resources[0].OwnerInstanceId)
+                    {
+                        return Result<IReadOnlyList<OwnedResourceKey>>.Failure(new GsrError(
+                            ErrorCode.ValidationFailed,
+                            "Owned resource list contains keys with different owners.",
+                            $"Index={index}; ResourceKind={resource.ResourceKindId}."));
+                    }
+
+                    if (CompareOwnedResources(resources[index - 1], resource) >= 0)
+                    {
+                        alreadySorted = false;
+                    }
+                }
+            }
+
+            if (alreadySorted)
+            {
+                return Result<IReadOnlyList<OwnedResourceKey>>.Success(resources);
+            }
+
+            OwnedResourceKey[] copy = new OwnedResourceKey[count];
+            for (int index = 0; index < count; index++)
+            {
+                copy[index] = resources[index];
+            }
+
+            Array.Sort(copy, CompareOwnedResources);
+            return Result<IReadOnlyList<OwnedResourceKey>>.Success(Array.AsReadOnly(copy));
+        }
+
         /// <summary>
         /// Adds a resource key to a rule instance record after verifying the owner identity matches the instance.
         /// Returns a new immutable record; the input record is unchanged.
@@ -375,6 +481,7 @@ namespace Gsr.Rules.Runtime.Triggers
             return Result<OwnedResourceKey[]>.Success(copy);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static Result<Unit> ValidateResource(OwnedResourceKey resource)
         {
             if (resource.OwnerInstanceId.IsEmpty)
@@ -401,6 +508,7 @@ namespace Gsr.Rules.Runtime.Triggers
             return Result<Unit>.Success(Unit.Value);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static OwnedResourceKey[] SortCopy(OwnedResourceKey[] resources)
         {
             OwnedResourceKey[] copy = new OwnedResourceKey[resources.Length];
@@ -409,6 +517,7 @@ namespace Gsr.Rules.Runtime.Triggers
             return copy;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static int CompareOwnedResources(OwnedResourceKey left, OwnedResourceKey right)
         {
             int kindComparison = string.CompareOrdinal(left.ResourceKindId, right.ResourceKindId);
@@ -423,11 +532,35 @@ namespace Gsr.Rules.Runtime.Triggers
                 : left.OwnerInstanceId.CompareTo(right.OwnerInstanceId);
         }
 
-        private static ulong ComputeSubscriptionOrdinal(string stableSubscriptionKey)
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        internal static ulong ComputeSubscriptionOrdinal(string stableSubscriptionKey)
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(SubscriptionDerivationDomain + stableSubscriptionKey);
-            byte[] digest = SHA256.HashData(bytes);
-            return BinaryPrimitives.ReadUInt64LittleEndian(digest.AsSpan(0, sizeof(ulong)));
+            int keyByteCount = Encoding.UTF8.GetByteCount(stableSubscriptionKey);
+            int totalLength = SubscriptionDerivationDomainBytes.Length + keyByteCount;
+            byte[]? rented = null;
+            Span<byte> buffer = totalLength <= 512
+                ? stackalloc byte[512]
+                : (rented = ArrayPool<byte>.Shared.Rent(totalLength));
+            try
+            {
+                Span<byte> input = buffer.Slice(0, totalLength);
+                SubscriptionDerivationDomainBytes.CopyTo(input);
+                if (keyByteCount > 0)
+                {
+                    Encoding.UTF8.GetBytes(stableSubscriptionKey, input.Slice(SubscriptionDerivationDomainBytes.Length, keyByteCount));
+                }
+
+                Span<byte> digest = stackalloc byte[32];
+                SHA256.HashData(input, digest);
+                return BinaryPrimitives.ReadUInt64LittleEndian(digest.Slice(0, sizeof(ulong)));
+            }
+            finally
+            {
+                if (rented is not null)
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
         }
     }
 
@@ -437,6 +570,10 @@ namespace Gsr.Rules.Runtime.Triggers
     /// </summary>
     public static class RuleWakeupFactory
     {
+        private static readonly IReadOnlyList<RuleWakeup> EmptyWakeups =
+            Array.AsReadOnly(Array.Empty<RuleWakeup>());
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static Result<IReadOnlyList<RuleWakeup>> Create(
             IReadOnlyList<StableId>? candidateIds,
             TriggerSignal? signal)
@@ -455,8 +592,15 @@ namespace Gsr.Rules.Runtime.Triggers
                     "Trigger signal is null."));
             }
 
-            SortedSet<StableId> ordered = new();
-            for (int index = 0; index < candidateIds.Count; index++)
+            int count = candidateIds.Count;
+            if (count == 0)
+            {
+                return Result<IReadOnlyList<RuleWakeup>>.Success(EmptyWakeups);
+            }
+
+            bool strictlyAscending = true;
+            StableId previous = candidateIds[0];
+            for (int index = 0; index < count; index++)
             {
                 StableId candidate = candidateIds[index];
                 if (candidate.IsEmpty)
@@ -467,7 +611,29 @@ namespace Gsr.Rules.Runtime.Triggers
                         string.Create(CultureInfo.InvariantCulture, $"Index={index}.")));
                 }
 
-                ordered.Add(candidate);
+                if (index > 0 && previous.CompareTo(candidate) >= 0)
+                {
+                    strictlyAscending = false;
+                }
+
+                previous = candidate;
+            }
+
+            if (strictlyAscending)
+            {
+                RuleWakeup[] fastWakeups = new RuleWakeup[count];
+                for (int index = 0; index < count; index++)
+                {
+                    fastWakeups[index] = new RuleWakeup(candidateIds[index], signal);
+                }
+
+                return Result<IReadOnlyList<RuleWakeup>>.Success(Array.AsReadOnly(fastWakeups));
+            }
+
+            SortedSet<StableId> ordered = new();
+            for (int index = 0; index < count; index++)
+            {
+                ordered.Add(candidateIds[index]);
             }
 
             RuleWakeup[] wakeups = new RuleWakeup[ordered.Count];

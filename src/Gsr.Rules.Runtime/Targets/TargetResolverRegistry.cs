@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Gsr.Abstractions.Identity;
 using Gsr.Abstractions.Results;
 using Gsr.Rules.Abstractions;
@@ -108,10 +109,43 @@ public static class TargetResolverKinds
 /// missing-target policy, deduplicates, sorts deterministically, truncates to MaxTargets with diagnostics, and
 /// computes the canonical SHA-256 query plan hash.
 /// </summary>
+internal readonly struct TargetEvaluationResult
+{
+    private readonly IReadOnlyList<ObjectRef>? _targets;
+    private readonly ObjectRef _singleTarget;
+
+    public TargetEvaluationResult(ObjectRef singleTarget)
+    {
+        _targets = null;
+        _singleTarget = singleTarget;
+        Diagnostics = Array.Empty<RuleDiagnostic>();
+        TargetCount = 1;
+    }
+
+    public TargetEvaluationResult(
+        IReadOnlyList<ObjectRef> targets,
+        IReadOnlyList<RuleDiagnostic> diagnostics)
+    {
+        _targets = targets;
+        _singleTarget = default;
+        Diagnostics = diagnostics;
+        TargetCount = targets.Count;
+    }
+
+    public int TargetCount { get; }
+
+    public IReadOnlyList<RuleDiagnostic> Diagnostics { get; }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public ObjectRef GetTarget(int index)
+        => _targets is null ? _singleTarget : _targets[index];
+}
+
 public sealed class TargetResolverRegistry
 {
     private readonly object _sync = new();
     private readonly Dictionary<TargetResolverId, ITargetResolver> _resolvers = new();
+    private readonly ConditionalWeakTable<TargetQueryPlan, CachedPlanEntry> _planCache = new();
     private readonly int _maximumTargetBudget;
     private readonly int _maximumParameterBytes;
     private readonly TargetMissingPolicy _missingPolicy;
@@ -297,7 +331,7 @@ public sealed class TargetResolverRegistry
         in RuleWakeup wakeup,
         IRuleQueryContext query)
     {
-        Result<ResolutionRequest> request = CreateRequest(plan, scope, wakeup, query);
+        Result<ResolutionRequest> request = CreateRequest(plan, scope, wakeup, query, forEvaluation: false);
         if (!request.IsSuccess)
         {
             return Result<TargetResolution>.Failure(request.Error);
@@ -317,7 +351,42 @@ public sealed class TargetResolverRegistry
         in RuleWakeup wakeup,
         IRuleQueryContext query)
     {
-        Result<ResolutionRequest> request = CreateRequest(plan, scope, wakeup, query);
+        return ResolveForTriggerCore(plan, scope, wakeup, query, forEvaluation: false);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal Result<TargetEvaluationResult> ResolveForTriggerForEvaluation(
+        in TargetQueryPlan plan,
+        in RuleScope scope,
+        in RuleWakeup wakeup,
+        IRuleQueryContext query)
+    {
+        Result<ResolutionRequest> request = CreateRequest(plan, scope, wakeup, query, forEvaluation: true);
+        if (!request.IsSuccess)
+        {
+            return Result<TargetEvaluationResult>.Failure(request.Error);
+        }
+
+        if (request.Value.Plan.BindingMode != TargetBindingMode.SnapshotAtTrigger)
+        {
+            return Result<TargetEvaluationResult>.Failure(new GsrError(
+                ErrorCode.ValidationFailed,
+                "ResolveForTrigger requires TargetBindingMode.SnapshotAtTrigger.",
+                $"Resolver: '{request.Value.Plan.Resolver.Value}'; " +
+                $"BindingMode: {request.Value.Plan.BindingMode}."));
+        }
+
+        return ResolveCoreForEvaluation(request.Value, request.Value.Wakeup.Signal.SimulationTick);
+    }
+
+    private Result<TargetResolution> ResolveForTriggerCore(
+        in TargetQueryPlan plan,
+        in RuleScope scope,
+        in RuleWakeup wakeup,
+        IRuleQueryContext query,
+        bool forEvaluation)
+    {
+        Result<ResolutionRequest> request = CreateRequest(plan, scope, wakeup, query, forEvaluation);
         if (!request.IsSuccess)
         {
             return Result<TargetResolution>.Failure(request.Error);
@@ -347,7 +416,61 @@ public sealed class TargetResolverRegistry
         long executionTick,
         IRuleQueryContext query)
     {
-        Result<ResolutionRequest> request = CreateRequest(plan, scope, wakeup, query);
+        return ResolveForExecutionCore(plan, scope, wakeup, executionTick, query, forEvaluation: false);
+    }
+
+    internal Result<TargetEvaluationResult> ResolveForExecutionForEvaluation(
+        in TargetQueryPlan plan,
+        in RuleScope scope,
+        in RuleWakeup wakeup,
+        long executionTick,
+        IRuleQueryContext query)
+    {
+        Result<ResolutionRequest> request = CreateRequest(plan, scope, wakeup, query, forEvaluation: true);
+        if (!request.IsSuccess)
+        {
+            return Result<TargetEvaluationResult>.Failure(request.Error);
+        }
+
+        if (request.Value.Plan.BindingMode != TargetBindingMode.ResolveAtExecution)
+        {
+            return Result<TargetEvaluationResult>.Failure(new GsrError(
+                ErrorCode.ValidationFailed,
+                "ResolveForExecution requires TargetBindingMode.ResolveAtExecution.",
+                $"Resolver: '{request.Value.Plan.Resolver.Value}'; " +
+                $"BindingMode: {request.Value.Plan.BindingMode}."));
+        }
+
+        if (executionTick < 0)
+        {
+            return Result<TargetEvaluationResult>.Failure(new GsrError(
+                ErrorCode.ValidationFailed,
+                "Execution tick must be non-negative.",
+                string.Create(CultureInfo.InvariantCulture, $"ExecutionTick: {executionTick}.")));
+        }
+
+        if (executionTick < request.Value.Wakeup.Signal.SimulationTick)
+        {
+            return Result<TargetEvaluationResult>.Failure(new GsrError(
+                ErrorCode.ValidationFailed,
+                "Execution tick must not precede the trigger signal tick.",
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"ExecutionTick: {executionTick}; TriggerTick: {request.Value.Wakeup.Signal.SimulationTick}.")));
+        }
+
+        return ResolveCoreForEvaluation(request.Value, executionTick);
+    }
+
+    private Result<TargetResolution> ResolveForExecutionCore(
+        in TargetQueryPlan plan,
+        in RuleScope scope,
+        in RuleWakeup wakeup,
+        long executionTick,
+        IRuleQueryContext query,
+        bool forEvaluation)
+    {
+        Result<ResolutionRequest> request = CreateRequest(plan, scope, wakeup, query, forEvaluation);
         if (!request.IsSuccess)
         {
             return Result<TargetResolution>.Failure(request.Error);
@@ -449,28 +572,63 @@ public sealed class TargetResolverRegistry
         return ProcessTargets(request.Value, snapshot.Targets, snapshot.CapturedTick);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private Result<ResolutionRequest> CreateRequest(
         in TargetQueryPlan plan,
         in RuleScope scope,
         in RuleWakeup wakeup,
-        IRuleQueryContext query)
+        IRuleQueryContext query,
+        bool forEvaluation = false)
     {
-        Result<Unit> validation = TargetQueryPlanValidator.ValidateRequest(
-            plan,
-            scope,
-            wakeup,
-            query,
-            _maximumTargetBudget,
-            _maximumParameterBytes);
-        if (!validation.IsSuccess)
+        if (plan is null)
         {
-            return Result<ResolutionRequest>.Failure(validation.Error);
+            Result<Unit> nullValidation = TargetQueryPlanValidator.ValidateRequest(
+                plan,
+                scope,
+                wakeup,
+                query,
+                _maximumTargetBudget,
+                _maximumParameterBytes);
+            return Result<ResolutionRequest>.Failure(nullValidation.Error);
         }
 
-        Result<ITargetResolver> resolverResult = Get(plan.Resolver);
-        if (!resolverResult.IsSuccess)
+        ITargetResolver resolver;
+        if (_planCache.TryGetValue(plan, out CachedPlanEntry? cached))
         {
-            return Result<ResolutionRequest>.Failure(resolverResult.Error);
+            Result<Unit> validation = TargetQueryPlanValidator.ValidateScopeAndWakeup(
+                plan,
+                scope,
+                wakeup,
+                query);
+            if (!validation.IsSuccess)
+            {
+                return Result<ResolutionRequest>.Failure(validation.Error);
+            }
+
+            resolver = cached.Resolver;
+        }
+        else
+        {
+            Result<Unit> validation = TargetQueryPlanValidator.ValidateRequest(
+                plan,
+                scope,
+                wakeup,
+                query,
+                _maximumTargetBudget,
+                _maximumParameterBytes);
+            if (!validation.IsSuccess)
+            {
+                return Result<ResolutionRequest>.Failure(validation.Error);
+            }
+
+            Result<ITargetResolver> resolverResult = Get(plan.Resolver);
+            if (!resolverResult.IsSuccess)
+            {
+                return Result<ResolutionRequest>.Failure(resolverResult.Error);
+            }
+
+            resolver = resolverResult.Value;
+            cached = _planCache.GetValue(plan, _ => new CachedPlanEntry(resolver));
         }
 
         Result<WorldId?> expectedWorldResult = TargetQueryPlanValidator.ResolveExpectedWorld(scope, wakeup);
@@ -479,19 +637,77 @@ public sealed class TargetResolverRegistry
             return Result<ResolutionRequest>.Failure(expectedWorldResult.Error);
         }
 
-        string planHash = TargetQueryPlanHashBuilder.Build(plan, scope, wakeup);
+        bool builtInResolver = resolver is
+            TriggerSubjectTargetResolver or ScopeAnchorTargetResolver or SelfTargetResolver;
+        string planHash = forEvaluation && builtInResolver
+            ? string.Empty
+            : TargetQueryPlanHashBuilder.Build(plan, scope, wakeup);
         return Result<ResolutionRequest>.Success(new ResolutionRequest(
             plan,
             scope,
             wakeup,
             query,
-            resolverResult.Value,
+            resolver,
             expectedWorldResult.Value,
             planHash));
     }
 
+    private sealed class CachedPlanEntry
+    {
+        public CachedPlanEntry(ITargetResolver resolver)
+        {
+            Resolver = resolver;
+        }
+
+        public ITargetResolver Resolver { get; }
+    }
+
     private Result<TargetResolution> ResolveCore(ResolutionRequest request, long capturedTick)
     {
+        if (request.Resolver is
+            TriggerSubjectTargetResolver or ScopeAnchorTargetResolver or SelfTargetResolver)
+        {
+            ObjectRef target;
+            if (request.Resolver is TriggerSubjectTargetResolver)
+            {
+                if (request.Wakeup.Signal.Subject is not { } subject)
+                {
+                    return Result<TargetResolution>.Failure(new GsrError(
+                        ErrorCode.ValidationFailed,
+                        "Trigger signal subject is not present."));
+                }
+
+                target = subject;
+            }
+            else if (request.Resolver is ScopeAnchorTargetResolver)
+            {
+                if (request.Scope.Anchor is not { } anchor)
+                {
+                    return Result<TargetResolution>.Failure(new GsrError(
+                        ErrorCode.ValidationFailed,
+                        "Rule scope anchor is not present."));
+                }
+
+                target = anchor;
+            }
+            else
+            {
+                ObjectRef? candidate = request.Scope.Anchor is { } anchor
+                    ? anchor
+                    : request.Wakeup.Signal.Subject;
+                if (candidate is not { } self)
+                {
+                    return Result<TargetResolution>.Failure(new GsrError(
+                        ErrorCode.ValidationFailed,
+                        "Rule scope has neither an anchor nor a trigger subject."));
+                }
+
+                target = self;
+            }
+
+            return ProcessTargets(request, new[] { target }, capturedTick);
+        }
+
         Result<TargetSnapshot> resolverResult = request.Resolver.Resolve(
             request.Plan,
             request.Scope,
@@ -541,11 +757,180 @@ public sealed class TargetResolverRegistry
         return ProcessTargets(request, snapshot.Targets, capturedTick);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private Result<TargetEvaluationResult> ResolveCoreForEvaluation(
+        ResolutionRequest request,
+        long capturedTick)
+    {
+        if (request.Resolver is
+            TriggerSubjectTargetResolver or ScopeAnchorTargetResolver or SelfTargetResolver)
+        {
+            ObjectRef target;
+            if (request.Resolver is TriggerSubjectTargetResolver)
+            {
+                if (request.Wakeup.Signal.Subject is not { } subject)
+                {
+                    return Result<TargetEvaluationResult>.Failure(new GsrError(
+                        ErrorCode.ValidationFailed,
+                        "Trigger signal subject is not present."));
+                }
+
+                target = subject;
+            }
+            else if (request.Resolver is ScopeAnchorTargetResolver)
+            {
+                if (request.Scope.Anchor is not { } anchor)
+                {
+                    return Result<TargetEvaluationResult>.Failure(new GsrError(
+                        ErrorCode.ValidationFailed,
+                        "Rule scope anchor is not present."));
+                }
+
+                target = anchor;
+            }
+            else
+            {
+                ObjectRef? candidate = request.Scope.Anchor is { } anchor
+                    ? anchor
+                    : request.Wakeup.Signal.Subject;
+                if (candidate is not { } self)
+                {
+                    return Result<TargetEvaluationResult>.Failure(new GsrError(
+                        ErrorCode.ValidationFailed,
+                        "Rule scope has neither an anchor nor a trigger subject."));
+                }
+
+                target = self;
+            }
+
+            return EvaluateSingleTargetCore(request, target);
+        }
+
+        Result<TargetResolution> resolved = ResolveCore(request, capturedTick);
+        if (!resolved.IsSuccess)
+        {
+            return Result<TargetEvaluationResult>.Failure(resolved.Error);
+        }
+
+        TargetResolution resolution = resolved.Value;
+        return Result<TargetEvaluationResult>.Success(new TargetEvaluationResult(
+            resolution.Snapshot.Targets,
+            resolution.Diagnostics));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private Result<TargetEvaluationResult> EvaluateSingleTargetCore(
+        ResolutionRequest request,
+        ObjectRef target)
+    {
+        Result<Unit> validation = TargetQueryPlanValidator.ValidateObjectRef(target, "Target reference");
+        if (!validation.IsSuccess)
+        {
+            return Result<TargetEvaluationResult>.Failure(validation.Error);
+        }
+
+        WorldId? worldConstraint = request.ExpectedWorld;
+        if (!worldConstraint.HasValue)
+        {
+            worldConstraint = target.World;
+        }
+
+        if (worldConstraint.HasValue && target.World != worldConstraint.Value)
+        {
+            string formattedTarget = TargetQueryPlanValidator.FormatObjectRef(target);
+            string detail = string.Create(
+                CultureInfo.InvariantCulture,
+                $"Resolver: '{request.Plan.Resolver.Value}'; ScopeKey: '{request.Scope.ScopeKey}'; " +
+                $"ExpectedWorld: ({worldConstraint.Value.High},{worldConstraint.Value.Low}); {formattedTarget}");
+            return Result<TargetEvaluationResult>.Failure(new GsrError(
+                ErrorCode.WrongWorld,
+                "Target reference belongs to a different world than the rule scope/wakeup context.",
+                detail));
+        }
+
+        if (!_registeredKinds.Contains(target.Kind))
+        {
+            return Result<TargetEvaluationResult>.Failure(new GsrError(
+                ErrorCode.ValidationFailed,
+                "Target object kind is not registered.",
+                $"Resolver: '{request.Plan.Resolver.Value}'; Kind: '{target.Kind.Value}'; " +
+                $"ScopeKey: '{request.Scope.ScopeKey}'."));
+        }
+
+        Result<bool> aliveResult = request.Query.IsAlive(target);
+        if (aliveResult.IsSuccess)
+        {
+            if (!aliveResult.Value)
+            {
+                return EvaluateSingleMissingTargetCore(
+                    request,
+                    target,
+                    ErrorCode.NotFound,
+                    "Target reference is not alive.");
+            }
+
+            return Result<TargetEvaluationResult>.Success(new TargetEvaluationResult(target));
+        }
+
+        GsrError error = aliveResult.Error;
+        if (error.Code is ErrorCode.NotFound or ErrorCode.ObjectRetiring or ErrorCode.StaleHandle or ErrorCode.None)
+        {
+            return EvaluateSingleMissingTargetCore(
+                request,
+                target,
+                error.Code == ErrorCode.None ? ErrorCode.NotFound : error.Code,
+                string.IsNullOrWhiteSpace(error.Message)
+                    ? "Target reference is not alive."
+                    : error.Message);
+        }
+
+        return Result<TargetEvaluationResult>.Failure(error);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private Result<TargetEvaluationResult> EvaluateSingleMissingTargetCore(
+        ResolutionRequest request,
+        ObjectRef target,
+        ErrorCode errorCode,
+        string reason)
+    {
+        if (_missingPolicy == TargetMissingPolicy.Reject)
+        {
+            return Result<TargetEvaluationResult>.Failure(new GsrError(
+                errorCode,
+                "Target reference is missing or not alive.",
+                $"Resolver: '{request.Plan.Resolver.Value}'; ScopeKey: '{request.Scope.ScopeKey}'; " +
+                $"Target: {TargetQueryPlanValidator.FormatObjectRef(target)}; " +
+                $"Reason: {reason}"));
+        }
+
+        RuleDiagnostic diagnostic = new(
+            TargetResolution.MissingTargetDiagnosticCode,
+            "Target reference is missing or not alive and was ignored: " +
+            TargetQueryPlanValidator.FormatObjectRef(target) +
+            " (" + reason + ").",
+            "/targets",
+            false);
+        return Result<TargetEvaluationResult>.Success(
+            new TargetEvaluationResult(Array.Empty<ObjectRef>(), new[] { diagnostic }));
+    }
+
     private Result<TargetResolution> ProcessTargets(
         ResolutionRequest request,
         IReadOnlyList<ObjectRef> rawTargets,
         long capturedTick)
     {
+        if (rawTargets.Count == 0)
+        {
+            TargetSnapshot emptySnapshot = new(capturedTick, Array.Empty<ObjectRef>(), request.PlanHash);
+            return Result<TargetResolution>.Success(new TargetResolution(emptySnapshot, Array.Empty<RuleDiagnostic>()));
+        }
+
+        if (rawTargets.Count == 1)
+        {
+            return ProcessSingleTarget(request, rawTargets[0], capturedTick);
+        }
+
         List<RuleDiagnostic> diagnostics = new();
         List<ObjectRef> structurallyValid = new(rawTargets.Count);
         List<HardFailure> hardFailures = new();
@@ -756,6 +1141,108 @@ public sealed class TargetResolverRegistry
 
         TargetSnapshot snapshot = new(capturedTick, unique, request.PlanHash);
         return Result<TargetResolution>.Success(new TargetResolution(snapshot, diagnostics));
+    }
+
+    private Result<TargetResolution> ProcessSingleTarget(
+        ResolutionRequest request,
+        ObjectRef target,
+        long capturedTick)
+    {
+        Result<Unit> validation = TargetQueryPlanValidator.ValidateObjectRef(target, "Target reference");
+        if (!validation.IsSuccess)
+        {
+            return Result<TargetResolution>.Failure(validation.Error);
+        }
+
+        WorldId? worldConstraint = request.ExpectedWorld;
+        if (!worldConstraint.HasValue)
+        {
+            worldConstraint = target.World;
+        }
+
+        if (worldConstraint.HasValue && target.World != worldConstraint.Value)
+        {
+            string formattedTarget = TargetQueryPlanValidator.FormatObjectRef(target);
+            string detail = string.Create(
+                CultureInfo.InvariantCulture,
+                $"Resolver: '{request.Plan.Resolver.Value}'; ScopeKey: '{request.Scope.ScopeKey}'; " +
+                $"ExpectedWorld: ({worldConstraint.Value.High},{worldConstraint.Value.Low}); {formattedTarget}");
+            return Result<TargetResolution>.Failure(new GsrError(
+                ErrorCode.WrongWorld,
+                "Target reference belongs to a different world than the rule scope/wakeup context.",
+                detail));
+        }
+
+        if (!_registeredKinds.Contains(target.Kind))
+        {
+            return Result<TargetResolution>.Failure(new GsrError(
+                ErrorCode.ValidationFailed,
+                "Target object kind is not registered.",
+                $"Resolver: '{request.Plan.Resolver.Value}'; Kind: '{target.Kind.Value}'; " +
+                $"ScopeKey: '{request.Scope.ScopeKey}'."));
+        }
+
+        Result<bool> aliveResult = request.Query.IsAlive(target);
+        if (aliveResult.IsSuccess)
+        {
+            if (!aliveResult.Value)
+            {
+                return ProcessSingleMissingTarget(
+                    request,
+                    target,
+                    ErrorCode.NotFound,
+                    "Target reference is not alive.",
+                    capturedTick);
+            }
+
+            TargetSnapshot snapshot = new(capturedTick, new[] { target }, request.PlanHash);
+            return Result<TargetResolution>.Success(
+                new TargetResolution(snapshot, Array.Empty<RuleDiagnostic>()));
+        }
+
+        GsrError error = aliveResult.Error;
+        if (error.Code is ErrorCode.NotFound or ErrorCode.ObjectRetiring or ErrorCode.StaleHandle or ErrorCode.None)
+        {
+            return ProcessSingleMissingTarget(
+                request,
+                target,
+                error.Code == ErrorCode.None ? ErrorCode.NotFound : error.Code,
+                string.IsNullOrWhiteSpace(error.Message)
+                    ? "Target reference is not alive."
+                    : error.Message,
+                capturedTick);
+        }
+
+        return Result<TargetResolution>.Failure(error);
+    }
+
+    private Result<TargetResolution> ProcessSingleMissingTarget(
+        ResolutionRequest request,
+        ObjectRef target,
+        ErrorCode errorCode,
+        string reason,
+        long capturedTick)
+    {
+        if (_missingPolicy == TargetMissingPolicy.Reject)
+        {
+            return Result<TargetResolution>.Failure(new GsrError(
+                errorCode,
+                "Target reference is missing or not alive.",
+                $"Resolver: '{request.Plan.Resolver.Value}'; ScopeKey: '{request.Scope.ScopeKey}'; " +
+                $"Target: {TargetQueryPlanValidator.FormatObjectRef(target)}; " +
+                $"Reason: {reason}"));
+        }
+
+        RuleDiagnostic diagnostic = new(
+            TargetResolution.MissingTargetDiagnosticCode,
+            "Target reference is missing or not alive and was ignored: " +
+            TargetQueryPlanValidator.FormatObjectRef(target) +
+            " (" + reason + ").",
+            "/targets",
+            false);
+        TargetSnapshot snapshot = new(capturedTick, Array.Empty<ObjectRef>(), request.PlanHash);
+        return Result<TargetResolution>.Success(
+            new TargetResolution(snapshot, new[] { diagnostic }));
     }
 
     private static string? AppendResolverDetail(string? detail, TargetResolverId resolver)

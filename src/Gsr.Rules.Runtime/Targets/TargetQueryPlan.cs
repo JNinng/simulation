@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -36,6 +38,7 @@ internal static class TargetQueryPlanValidator
         return true;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static Result<Unit> ValidateRequest(
         TargetQueryPlan? plan,
         RuleScope? scope,
@@ -209,6 +212,105 @@ internal static class TargetQueryPlanValidator
         return Result<Unit>.Success(Unit.Value);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static Result<Unit> ValidateScopeAndWakeup(
+        TargetQueryPlan plan,
+        RuleScope? scope,
+        RuleWakeup? wakeup,
+        IRuleQueryContext? query)
+    {
+        if (scope is null)
+        {
+            return ValidationFailure(
+                ErrorCode.InvalidArgument,
+                "Rule scope is null.");
+        }
+
+        if (wakeup is null)
+        {
+            return ValidationFailure(
+                ErrorCode.InvalidArgument,
+                "Rule wakeup is null.");
+        }
+
+        if (query is null)
+        {
+            return ValidationFailure(
+                ErrorCode.InvalidArgument,
+                "Rule query context is null.");
+        }
+
+        if (!IsDefinedScopeKind(scope.Kind))
+        {
+            return ValidationFailure(
+                ErrorCode.ValidationFailed,
+                "Rule scope kind is not defined.",
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"ScopeKind: {(byte)scope.Kind}; ScopeKey: '{scope.ScopeKey}'."));
+        }
+
+        if (string.IsNullOrWhiteSpace(scope.ScopeKey))
+        {
+            return ValidationFailure(
+                ErrorCode.ValidationFailed,
+                "Rule scope key is empty.");
+        }
+
+        if (scope.Anchor is { } anchor)
+        {
+            Result<Unit> anchorResult = ValidateObjectRef(anchor, "Rule scope anchor");
+            if (!anchorResult.IsSuccess)
+            {
+                return anchorResult;
+            }
+        }
+
+        if (wakeup.RuleInstanceId.IsEmpty)
+        {
+            return ValidationFailure(
+                ErrorCode.ValidationFailed,
+                "Rule wakeup instance identifier is empty.");
+        }
+
+        if (wakeup.Signal is null)
+        {
+            return ValidationFailure(
+                ErrorCode.InvalidArgument,
+                "Trigger signal is null.");
+        }
+
+        if (string.IsNullOrWhiteSpace(wakeup.Signal.Kind.Value))
+        {
+            return ValidationFailure(
+                ErrorCode.ValidationFailed,
+                "Trigger signal kind identifier is empty.");
+        }
+
+        if (wakeup.Signal.SimulationTick < 0)
+        {
+            return ValidationFailure(
+                ErrorCode.ValidationFailed,
+                "Trigger signal simulation tick must be non-negative.",
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"SimulationTick: {wakeup.Signal.SimulationTick}."));
+        }
+
+        if (wakeup.Signal.Subject is { } subject)
+        {
+            Result<Unit> subjectResult = ValidateObjectRef(subject, "Trigger signal subject");
+            if (!subjectResult.IsSuccess)
+            {
+                return subjectResult;
+            }
+        }
+
+        _ = plan;
+        return Result<Unit>.Success(Unit.Value);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static Result<WorldId?> ResolveExpectedWorld(RuleScope scope, RuleWakeup wakeup)
     {
         WorldId? expectedWorld = null;
@@ -236,6 +338,7 @@ internal static class TargetQueryPlanValidator
         return Result<WorldId?>.Success(expectedWorld);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static Result<Unit> ValidateObjectRef(ObjectRef reference, string description)
     {
         if (reference.World.IsEmpty ||
@@ -294,30 +397,49 @@ internal static class TargetQueryPlanHashBuilder
 
     public static string Build(TargetQueryPlan plan, RuleScope scope, RuleWakeup wakeup)
     {
-        CanonicalWriter writer = new();
-        writer.WriteString(HashDomain);
-        writer.WriteInt32(EncodingVersion);
-        writer.WriteString(plan.Resolver.Value);
-        writer.WriteString(plan.Schema.Value);
-        writer.WriteInt32(plan.SchemaVersion);
-        writer.WriteBytes(plan.Parameters.Span);
-        writer.WriteInt32(plan.MaxTargets);
-        writer.WriteByte((byte)plan.BindingMode);
-        WriteScope(writer, scope);
-        WriteWakeup(writer, wakeup);
+        Span<byte> initial = stackalloc byte[512];
+        CanonicalWriter writer = new(initial);
+        try
+        {
+            writer.WriteString(HashDomain);
+            writer.WriteInt32(EncodingVersion);
+            writer.WriteString(plan.Resolver.Value);
+            writer.WriteString(plan.Schema.Value);
+            writer.WriteInt32(plan.SchemaVersion);
+            writer.WriteBytes(plan.Parameters.Span);
+            writer.WriteInt32(plan.MaxTargets);
+            writer.WriteByte((byte)plan.BindingMode);
+            WriteScope(ref writer, scope);
+            WriteWakeup(ref writer, wakeup);
 
-        byte[] digest = SHA256.HashData(writer.ToArray());
-        return "sha256:" + Convert.ToHexString(digest).ToLowerInvariant();
+            Span<byte> digest = stackalloc byte[32];
+            SHA256.HashData(writer.Written, digest);
+            Span<char> output = stackalloc char[71];
+            "sha256:".AsSpan().CopyTo(output);
+            const string Hex = "0123456789abcdef";
+            for (int index = 0; index < digest.Length; index++)
+            {
+                byte value = digest[index];
+                output[7 + (index * 2)] = Hex[value >> 4];
+                output[7 + (index * 2) + 1] = Hex[value & 0x0f];
+            }
+
+            return new string(output);
+        }
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
-    private static void WriteScope(CanonicalWriter writer, RuleScope scope)
+    private static void WriteScope(ref CanonicalWriter writer, RuleScope scope)
     {
         writer.WriteByte((byte)scope.Kind);
         writer.WriteString(scope.ScopeKey);
-        WriteNullableObjectRef(writer, scope.Anchor);
+        WriteNullableObjectRef(ref writer, scope.Anchor);
     }
 
-    private static void WriteWakeup(CanonicalWriter writer, RuleWakeup wakeup)
+    private static void WriteWakeup(ref CanonicalWriter writer, RuleWakeup wakeup)
     {
         writer.WriteUInt64(wakeup.RuleInstanceId.High);
         writer.WriteUInt64(wakeup.RuleInstanceId.Low);
@@ -349,12 +471,12 @@ internal static class TargetQueryPlanHashBuilder
         writer.WriteString(signal.PayloadSchema.Value);
         writer.WriteInt32(signal.PayloadSchemaVersion);
         writer.WriteBytes(signal.Payload.Span);
-        WriteNullableObjectRef(writer, signal.Subject);
+        WriteNullableObjectRef(ref writer, signal.Subject);
         writer.WriteUInt64(signal.Causality.Value.High);
         writer.WriteUInt64(signal.Causality.Value.Low);
     }
 
-    private static void WriteNullableObjectRef(CanonicalWriter writer, ObjectRef? reference)
+    private static void WriteNullableObjectRef(ref CanonicalWriter writer, ObjectRef? reference)
     {
         if (reference is not { } value)
         {
@@ -370,61 +492,110 @@ internal static class TargetQueryPlanHashBuilder
         writer.WriteUInt64(value.Id.Low);
     }
 
-    private sealed class CanonicalWriter
+    private ref struct CanonicalWriter
     {
-        private readonly List<byte> _bytes = new();
+        private readonly Span<byte> _fixed;
+        private byte[]? _rented;
+        private int _position;
 
-        public void WriteByte(byte value) => _bytes.Add(value);
+        public CanonicalWriter(Span<byte> fixedBuffer)
+        {
+            _fixed = fixedBuffer;
+            _rented = null;
+            _position = 0;
+        }
+
+        public readonly ReadOnlySpan<byte> Written =>
+            _rented is null ? _fixed.Slice(0, _position) : _rented.AsSpan(0, _position);
+
+        private Span<byte> Buffer => _rented is null ? _fixed : _rented;
+
+        public void WriteByte(byte value)
+        {
+            Ensure(1);
+            Buffer[_position++] = value;
+        }
 
         public void WriteInt32(int value)
         {
-            Span<byte> buffer = stackalloc byte[sizeof(int)];
-            BinaryPrimitives.WriteInt32LittleEndian(buffer, value);
-            Append(buffer);
+            Ensure(sizeof(int));
+            BinaryPrimitives.WriteInt32LittleEndian(Buffer.Slice(_position), value);
+            _position += sizeof(int);
         }
 
         public void WriteInt64(long value)
         {
-            Span<byte> buffer = stackalloc byte[sizeof(long)];
-            BinaryPrimitives.WriteInt64LittleEndian(buffer, value);
-            Append(buffer);
+            Ensure(sizeof(long));
+            BinaryPrimitives.WriteInt64LittleEndian(Buffer.Slice(_position), value);
+            _position += sizeof(long);
         }
 
         public void WriteUInt64(ulong value)
         {
-            Span<byte> buffer = stackalloc byte[sizeof(ulong)];
-            BinaryPrimitives.WriteUInt64LittleEndian(buffer, value);
-            Append(buffer);
+            Ensure(sizeof(ulong));
+            BinaryPrimitives.WriteUInt64LittleEndian(Buffer.Slice(_position), value);
+            _position += sizeof(ulong);
         }
 
         public void WriteString(string? value)
         {
             if (value is null)
             {
-                _bytes.Add(0);
+                WriteByte(0);
                 return;
             }
 
-            _bytes.Add(1);
-            byte[] encoded = Encoding.UTF8.GetBytes(value);
-            WriteInt32(encoded.Length);
-            Append(encoded);
+            WriteByte(1);
+            int byteCount = Encoding.UTF8.GetByteCount(value);
+            WriteInt32(byteCount);
+            if (byteCount == 0)
+            {
+                return;
+            }
+
+            Ensure(byteCount);
+            int written = Encoding.UTF8.GetBytes(value, Buffer.Slice(_position, byteCount));
+            _position += written;
         }
 
         public void WriteBytes(ReadOnlySpan<byte> value)
         {
             WriteInt32(value.Length);
-            Append(value);
+            if (value.Length == 0)
+            {
+                return;
+            }
+
+            Ensure(value.Length);
+            value.CopyTo(Buffer.Slice(_position, value.Length));
+            _position += value.Length;
         }
 
-        public byte[] ToArray() => _bytes.ToArray();
-
-        private void Append(ReadOnlySpan<byte> value)
+        public void Dispose()
         {
-            for (int index = 0; index < value.Length; index++)
+            if (_rented is not null)
             {
-                _bytes.Add(value[index]);
+                ArrayPool<byte>.Shared.Return(_rented);
+                _rented = null;
             }
+        }
+
+        private void Ensure(int additional)
+        {
+            if (_position + additional <= Buffer.Length)
+            {
+                return;
+            }
+
+            int required = _position + additional;
+            byte[] rented = ArrayPool<byte>.Shared.Rent(Math.Max(required, 1024));
+            Written.CopyTo(rented);
+            if (_rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(_rented);
+            }
+
+            _rented = rented;
         }
     }
 }

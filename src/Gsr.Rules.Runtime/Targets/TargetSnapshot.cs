@@ -16,6 +16,9 @@ public sealed record TargetResolution(TargetSnapshot Snapshot, IReadOnlyList<Rul
     /// <summary>Diagnostic code emitted when a missing or non-alive target was ignored by MissingPolicy.</summary>
     public const string MissingTargetDiagnosticCode = "TARGET_MISSING";
 
+    private static readonly IReadOnlyList<RuleDiagnostic> EmptyDiagnostics =
+        Array.AsReadOnly(Array.Empty<RuleDiagnostic>());
+
     private readonly IReadOnlyList<RuleDiagnostic>? _diagnostics = CopyDiagnostics(Diagnostics);
 
     public IReadOnlyList<RuleDiagnostic> Diagnostics
@@ -68,6 +71,11 @@ public sealed record TargetResolution(TargetSnapshot Snapshot, IReadOnlyList<Rul
         if (diagnostics is null)
         {
             return null!;
+        }
+
+        if (diagnostics.Count == 0)
+        {
+            return EmptyDiagnostics;
         }
 
         RuleDiagnostic[] copy = new RuleDiagnostic[diagnostics.Count];

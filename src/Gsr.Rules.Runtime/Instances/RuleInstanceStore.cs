@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Globalization;
 using Gsr.Abstractions.Identity;
 using Gsr.Abstractions.Lifecycle;
@@ -22,6 +23,7 @@ public sealed class RuleInstanceStore : IRuleInstanceStore
     private readonly HashSet<StableId> _removedTombstones = new();
 
     /// <summary>Returns the immutable record stored for the identifier.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public Result<RuleInstanceRecord> Get(StableId instanceId)
     {
         if (instanceId.IsEmpty)
@@ -124,6 +126,18 @@ public sealed class RuleInstanceStore : IRuleInstanceStore
             return validation;
         }
 
+        return UpdateCore(expected, updated);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal Result<Unit> UpdateValidated(RuleInstanceRecord expected, RuleInstanceRecord updated)
+    {
+        return UpdateCore(expected, updated);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private Result<Unit> UpdateCore(RuleInstanceRecord expected, RuleInstanceRecord updated)
+    {
         lock (_sync)
         {
             if (!_instances.TryGetValue(expected.InstanceId, out RuleInstanceRecord? current))
@@ -134,7 +148,7 @@ public sealed class RuleInstanceStore : IRuleInstanceStore
                     FormatId(expected.InstanceId)));
             }
 
-            if (!current.Equals(expected))
+            if (!ReferenceEquals(current, expected) && !current.Equals(expected))
             {
                 return Result<Unit>.Failure(new GsrError(
                     ErrorCode.ConcurrencyConflict,

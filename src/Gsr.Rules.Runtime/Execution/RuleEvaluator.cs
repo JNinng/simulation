@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Gsr.Abstractions.Commands;
 using Gsr.Abstractions.Identity;
 using Gsr.Abstractions.Lifecycle;
@@ -76,6 +77,7 @@ public sealed class RulePlanRegistry : IRulePlanProvider
         return Result<Unit>.Success(Unit.Value);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public Result<CompiledRulePlan> Get(DefinitionRef definition)
     {
         if (string.IsNullOrWhiteSpace(definition.Id.Namespace) ||
@@ -127,6 +129,28 @@ public interface IRuleCausalityDepthProvider
 /// </summary>
 public sealed class RuleEvaluator : IRuleEvaluator
 {
+    private static readonly IReadOnlyList<RuleDiagnostic> EmptyDiagnostics =
+        Array.Empty<RuleDiagnostic>();
+
+    private static readonly IReadOnlyList<ICommand> EmptyCommands =
+        Array.Empty<ICommand>();
+
+    private static readonly IReadOnlyList<OwnedResourceIntent> EmptyResourceIntents =
+        Array.Empty<OwnedResourceIntent>();
+
+    private static readonly RuleEvaluationResult ConditionFalseResult = new(
+        false,
+        EmptyCommands,
+        Array.AsReadOnly(new[]
+        {
+            new RuleDiagnostic(
+                RuleExecutionDiagnosticCodes.ConditionFalse,
+                "Rule condition evaluated to false; no actions were planned.",
+                "/condition",
+                false),
+        }),
+        ErrorCode.None);
+
     private readonly IRuleInstanceStore _instances;
     private readonly IRulePlanProvider _plans;
     private readonly ITriggerPayloadSchemaRegistry _triggerSchemas;
@@ -136,6 +160,12 @@ public sealed class RuleEvaluator : IRuleEvaluator
     private readonly IRuleTimeProvider? _timeProvider;
     private readonly IRuleCausalityDepthProvider? _causalityDepthProvider;
     private readonly ActionPlanner _actionPlanner;
+    private readonly ConditionalWeakTable<CompiledRulePlan, RulePlanMetadata> _planMetadata = new();
+    private readonly ConditionalWeakTable<TriggerPayloadFieldNode, FieldValidationCache> _fieldValidationCache = new();
+    private readonly object _subscriptionKeyCacheSync = new();
+    private readonly Dictionary<SubscriptionKeyCacheKey, StableId> _subscriptionKeyCache = new();
+    private PlanMetadataCacheEntry? _lastPlanMetadata;
+    private const int MaxSubscriptionKeyCacheEntries = 65536;
 
     public RuleEvaluator(
         IRuleInstanceStore instanceStore,
@@ -192,6 +222,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
     {
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public RuleEvaluationResult Evaluate(
         StableId instanceId,
         in RuleWakeup wakeup,
@@ -219,6 +250,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
         return EvaluateCore(instanceId, wakeup, context, 0);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public RuleEvaluationResult Evaluate(
         StableId instanceId,
         in RuleWakeup wakeup,
@@ -228,6 +260,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
         return EvaluateCore(instanceId, wakeup, context, causalDepth);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private RuleEvaluationResult EvaluateCore(
         StableId instanceId,
         RuleWakeup? wakeup,
@@ -683,13 +716,15 @@ public sealed class RuleEvaluator : IRuleEvaluator
         }
 
         InstructionCounter counter = new(instructionCap);
+        Span<PointerSegment> pointerBuffer = stackalloc PointerSegment[256];
+        ConditionPath conditionPath = new("/condition", pointerBuffer);
         ConditionResult conditionResult = EvaluateCondition(
             definition.Condition,
-            "/condition",
+            ref conditionPath,
             scope,
             wakeup,
             context,
-            counter);
+            ref counter);
         if (!conditionResult.Success)
         {
             ErrorCode conditionError = NormalizeErrorCode(conditionResult.ErrorCode);
@@ -701,7 +736,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 conditionError == ErrorCode.BudgetExceeded);
         }
 
-        if (conditionResult.Value is not BooleanRuleValue conditionBoolean)
+        if (conditionResult.Value.Type != RuleValueType.Boolean)
         {
             return FailureResult(
                 instance,
@@ -717,21 +752,14 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 false);
         }
 
-        if (!conditionBoolean.Value)
+        if (!conditionResult.Value.Boolean)
         {
             if (definition.Lifecycle.Mode == RuleLifecycleMode.WhileConditionTrue)
             {
                 return HandleWhileConditionTrueFalse(instance, context, Array.Empty<RuleDiagnostic>());
             }
 
-            return Skip(new[]
-            {
-                new RuleDiagnostic(
-                    RuleExecutionDiagnosticCodes.ConditionFalse,
-                    "Rule condition evaluated to false; no actions were planned.",
-                    "/condition",
-                    false),
-            });
+            return ConditionFalseResult;
         }
 
         if (definition.TargetBinding != definition.Targets?.BindingMode ||
@@ -751,9 +779,9 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 false);
         }
 
-        Result<TargetResolution> targetResult = definition.Targets.BindingMode == TargetBindingMode.SnapshotAtTrigger
-            ? _targetResolvers.ResolveForTrigger(definition.Targets, scope, wakeup, context.Query)
-            : _targetResolvers.ResolveForExecution(
+        Result<TargetEvaluationResult> targetResult = definition.Targets.BindingMode == TargetBindingMode.SnapshotAtTrigger
+            ? _targetResolvers.ResolveForTriggerForEvaluation(definition.Targets, scope, wakeup, context.Query)
+            : _targetResolvers.ResolveForExecutionForEvaluation(
                 definition.Targets,
                 scope,
                 wakeup,
@@ -779,45 +807,36 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 budgetFailure);
         }
 
-        TargetResolution? resolution = targetResult.Value;
-        if (resolution?.Snapshot?.Targets is null)
+        TargetEvaluationResult resolution = targetResult.Value;
+        IReadOnlyList<RuleDiagnostic> resolutionDiagnostics = resolution.Diagnostics;
+        List<RuleDiagnostic>? diagnostics = null;
+        if (resolutionDiagnostics.Count > 0)
         {
-            return FailureResult(
-                instance,
-                ErrorCode.InternalError,
-                new[]
-                {
-                    new RuleDiagnostic(
-                        RuleExecutionDiagnosticCodes.TargetResolutionFailed,
-                        "Target resolver returned a null snapshot or target list.",
-                        "/targets",
-                        true),
-                },
-                false);
+            diagnostics = new List<RuleDiagnostic>(resolutionDiagnostics.Count);
+            for (int index = 0; index < resolutionDiagnostics.Count; index++)
+            {
+                diagnostics.Add(resolutionDiagnostics[index]);
+            }
         }
 
-        List<RuleDiagnostic> diagnostics = new();
-        for (int index = 0; index < resolution.Diagnostics.Count; index++)
+        int targetCount = resolution.TargetCount;
+        if (targetCount > definition.Budget.MaxTargets)
         {
-            diagnostics.Add(resolution.Diagnostics[index]);
-        }
-
-        IReadOnlyList<ObjectRef> targets = resolution.Snapshot.Targets;
-        if (targets.Count > definition.Budget.MaxTargets)
-        {
+            diagnostics ??= new List<RuleDiagnostic>();
             diagnostics.Add(new RuleDiagnostic(
                 RuleExecutionDiagnosticCodes.TargetBudgetExceeded,
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Resolved {targets.Count} targets exceeding rule budget MaxTargets " +
+                    $"Resolved {targetCount} targets exceeding rule budget MaxTargets " +
                     $"{definition.Budget.MaxTargets}."),
                 "/targets",
                 true));
             return FailureResult(instance, ErrorCode.BudgetExceeded, diagnostics, true);
         }
 
-        if (targets.Count == 0)
+        if (targetCount == 0)
         {
+            diagnostics ??= new List<RuleDiagnostic>();
             diagnostics.Add(new RuleDiagnostic(
                 RuleExecutionDiagnosticCodes.NoTargets,
                 "Target resolution returned no targets; evaluation skipped.",
@@ -843,11 +862,12 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 false);
         }
 
-        List<PlannedRuleAction> plannedActions = new();
+        PlannedActionData[] plannedActions = new PlannedActionData[targetCount * actions.Count];
+        int plannedCount = 0;
         int totalCommands = 0;
-        for (int targetIndex = 0; targetIndex < targets.Count; targetIndex++)
+        for (int targetIndex = 0; targetIndex < targetCount; targetIndex++)
         {
-            ObjectRef target = targets[targetIndex];
+            ObjectRef target = resolution.GetTarget(targetIndex);
             for (int actionOrdinal = 0; actionOrdinal < actions.Count; actionOrdinal++)
             {
                 ActionNode? action = actions[actionOrdinal];
@@ -870,6 +890,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 int remainingCommands = definition.Budget.MaxCommands - totalCommands;
                 if (remainingCommands < 0)
                 {
+                    diagnostics ??= new List<RuleDiagnostic>();
                     diagnostics.Add(new RuleDiagnostic(
                         RuleExecutionDiagnosticCodes.ActionCommandBudgetExceeded,
                         "Planned commands exceed the rule command budget.",
@@ -878,7 +899,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                     return FailureResult(instance, ErrorCode.BudgetExceeded, diagnostics, true);
                 }
 
-                ActionPlanOutcome outcome = _actionPlanner.Plan(
+                PlanCoreOutcome outcome = _actionPlanner.PlanForEvaluation(
                     action,
                     actionOrdinal,
                     scope,
@@ -886,26 +907,29 @@ public sealed class RuleEvaluator : IRuleEvaluator
                     wakeup,
                     context,
                     remainingCommands);
-                if (!outcome.IsSuccess)
+                if (outcome.Failure is not null)
                 {
-                    List<RuleDiagnostic> failureDiagnostics = new(diagnostics);
-                    for (int index = 0; index < outcome.Diagnostics.Count; index++)
+                    ActionPlanOutcome failure = outcome.Failure;
+                    List<RuleDiagnostic> failureDiagnostics = diagnostics is null
+                        ? new List<RuleDiagnostic>()
+                        : new List<RuleDiagnostic>(diagnostics);
+                    for (int index = 0; index < failure.Diagnostics.Count; index++)
                     {
-                        failureDiagnostics.Add(outcome.Diagnostics[index]);
+                        failureDiagnostics.Add(failure.Diagnostics[index]);
                     }
 
                     return FailureResult(
                         instance,
-                        outcome.ErrorCode,
+                        failure.ErrorCode,
                         failureDiagnostics,
-                        outcome.RequiresRuleFault);
+                        failure.RequiresRuleFault);
                 }
 
-                PlannedRuleAction planned = outcome.PlannedAction!;
-                plannedActions.Add(planned);
-                totalCommands += planned.Commands.Count;
+                ICommand[] actionCommands = outcome.Commands!;
+                totalCommands += actionCommands.Length;
                 if (totalCommands > definition.Budget.MaxCommands)
                 {
+                    diagnostics ??= new List<RuleDiagnostic>();
                     diagnostics.Add(new RuleDiagnostic(
                         RuleExecutionDiagnosticCodes.ActionCommandBudgetExceeded,
                         string.Create(
@@ -916,11 +940,17 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         true));
                     return FailureResult(instance, ErrorCode.BudgetExceeded, diagnostics, true);
                 }
+
+                plannedActions[plannedCount++] = new PlannedActionData(
+                    actionOrdinal,
+                    action.Kind,
+                    target,
+                    actionCommands);
             }
         }
 
         Result<IReadOnlyList<OwnedResourceIntent>> intentsResult =
-            BuildSubscriptionResourceIntents(definition, instance);
+            BuildSubscriptionResourceIntents(plan, definition, instance);
         if (!intentsResult.IsSuccess)
         {
             return FailureResult(
@@ -957,24 +987,23 @@ public sealed class RuleEvaluator : IRuleEvaluator
         }
 
         IReadOnlyList<OwnedResourceKey> newOwnedResources = ownedResult.Value;
-        for (int index = 0; index < newOwnedResources.Count; index++)
+        Result<Unit> validateAdds = _ownedResources.ValidateAdds(
+            instance.InstanceId,
+            newOwnedResources);
+        if (!validateAdds.IsSuccess)
         {
-            Result<Unit> canAdd = _ownedResources.ValidateAdd(newOwnedResources[index]);
-            if (!canAdd.IsSuccess)
-            {
-                return FailureResult(
-                    instance,
-                    NormalizeErrorCode(canAdd.Error.Code),
-                    new[]
-                    {
-                        new RuleDiagnostic(
-                            RuleExecutionDiagnosticCodes.OwnedResourceIntentInvalid,
-                            AppendDetail(canAdd.Error.Message, canAdd.Error.Detail),
-                            "/ownedResources",
-                            true),
-                    },
-                    false);
-            }
+            return FailureResult(
+                instance,
+                NormalizeErrorCode(validateAdds.Error.Code),
+                new[]
+                {
+                    new RuleDiagnostic(
+                        RuleExecutionDiagnosticCodes.OwnedResourceIntentInvalid,
+                        AppendDetail(validateAdds.Error.Message, validateAdds.Error.Detail),
+                        "/ownedResources",
+                        true),
+                },
+                false);
         }
 
         ActivationRecordOutcome activated = ComputeActivatedRecord(
@@ -998,12 +1027,14 @@ public sealed class RuleEvaluator : IRuleEvaluator
             definition,
             plan,
             plannedActions,
+            plannedCount,
             resourceIntents,
             context,
             wakeup.Signal,
             causalDepth,
-            targets.Count,
+            targetCount,
             counter.Used,
+            out long expectedInstanceVersion,
             out ErrorCode batchError,
             out RuleDiagnostic? batchDiagnostic);
         if (batch is null)
@@ -1016,10 +1047,18 @@ public sealed class RuleEvaluator : IRuleEvaluator
         }
 
         RuleActionBatchValidationResult batchValidation =
-            RuleActionBatchValidator.Validate(batch, instance, plan, context, context.SimulationTick);
+            RuleActionBatchValidator.ValidateWithVersion(
+                batch,
+                instance,
+                plan,
+                context,
+                context.SimulationTick,
+                expectedInstanceVersion);
         if (!batchValidation.IsValid)
         {
-            List<RuleDiagnostic> validationDiagnostics = new(diagnostics);
+            List<RuleDiagnostic> validationDiagnostics = diagnostics is null
+                ? new List<RuleDiagnostic>()
+                : new List<RuleDiagnostic>(diagnostics);
             for (int index = 0; index < batchValidation.Diagnostics.Count; index++)
             {
                 validationDiagnostics.Add(batchValidation.Diagnostics[index]);
@@ -1051,9 +1090,12 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 false);
         }
 
-        if (latestResult.Value is null || !latestResult.Value.Equals(instance))
+        if (latestResult.Value is null ||
+            (!ReferenceEquals(latestResult.Value, instance) && !latestResult.Value.Equals(instance)))
         {
-            List<RuleDiagnostic> conflictDiagnostics = new(diagnostics);
+            List<RuleDiagnostic> conflictDiagnostics = diagnostics is null
+                ? new List<RuleDiagnostic>()
+                : new List<RuleDiagnostic>(diagnostics);
             conflictDiagnostics.Add(new RuleDiagnostic(
                 RuleExecutionDiagnosticCodes.ConcurrencyConflict,
                 "Rule instance CAS token changed before the action batch commit.",
@@ -1069,7 +1111,9 @@ public sealed class RuleEvaluator : IRuleEvaluator
         }
         catch (Exception exception)
         {
-            List<RuleDiagnostic> commitExceptionDiagnostics = new(diagnostics);
+            List<RuleDiagnostic> commitExceptionDiagnostics = diagnostics is null
+                ? new List<RuleDiagnostic>()
+                : new List<RuleDiagnostic>(diagnostics);
             commitExceptionDiagnostics.Add(new RuleDiagnostic(
                 RuleExecutionDiagnosticCodes.CommitCoreInvariantViolation,
                 string.Create(
@@ -1086,7 +1130,9 @@ public sealed class RuleEvaluator : IRuleEvaluator
 
         if (commitResult is null)
         {
-            List<RuleDiagnostic> nullCommitDiagnostics = new(diagnostics);
+            List<RuleDiagnostic> nullCommitDiagnostics = diagnostics is null
+                ? new List<RuleDiagnostic>()
+                : new List<RuleDiagnostic>(diagnostics);
             nullCommitDiagnostics.Add(new RuleDiagnostic(
                 RuleExecutionDiagnosticCodes.CommitCoreInvariantViolation,
                 "Action batch committer returned a null result.",
@@ -1101,7 +1147,9 @@ public sealed class RuleEvaluator : IRuleEvaluator
 
         if (!commitResult.Committed)
         {
-            List<RuleDiagnostic> commitDiagnostics = new(diagnostics);
+            List<RuleDiagnostic> commitDiagnostics = diagnostics is null
+                ? new List<RuleDiagnostic>()
+                : new List<RuleDiagnostic>(diagnostics);
             for (int index = 0; index < commitResult.Diagnostics.Count; index++)
             {
                 commitDiagnostics.Add(commitResult.Diagnostics[index]);
@@ -1148,7 +1196,9 @@ public sealed class RuleEvaluator : IRuleEvaluator
 
         if (commitResult.EventCount > definition.Budget.MaxEvents)
         {
-            List<RuleDiagnostic> eventBudgetDiagnostics = new(diagnostics);
+            List<RuleDiagnostic> eventBudgetDiagnostics = diagnostics is null
+                ? new List<RuleDiagnostic>()
+                : new List<RuleDiagnostic>(diagnostics);
             eventBudgetDiagnostics.Add(new RuleDiagnostic(
                 RuleExecutionDiagnosticCodes.EventBudgetExceeded,
                 string.Create(
@@ -1160,11 +1210,15 @@ public sealed class RuleEvaluator : IRuleEvaluator
             return FailureResult(instance, ErrorCode.BudgetExceeded, eventBudgetDiagnostics, true);
         }
 
-        Result<Unit> instanceUpdate = _instances.Update(instance, updatedRecord);
+        Result<Unit> instanceUpdate = _instances is RuleInstanceStore concreteInstanceStore
+            ? concreteInstanceStore.UpdateValidated(instance, updatedRecord)
+            : _instances.Update(instance, updatedRecord);
         if (!instanceUpdate.IsSuccess)
         {
             ErrorCode updateCode = NormalizeErrorCode(instanceUpdate.Error.Code);
-            List<RuleDiagnostic> updateDiagnostics = new(diagnostics);
+            List<RuleDiagnostic> updateDiagnostics = diagnostics is null
+                ? new List<RuleDiagnostic>()
+                : new List<RuleDiagnostic>(diagnostics);
             updateDiagnostics.Add(new RuleDiagnostic(
                 updateCode == ErrorCode.ConcurrencyConflict
                     ? RuleExecutionDiagnosticCodes.ConcurrencyConflict
@@ -1177,10 +1231,12 @@ public sealed class RuleEvaluator : IRuleEvaluator
             return FailureResult(instance, updateCode, updateDiagnostics, false);
         }
 
-        Result<Unit> registerResources = _ownedResources.RegisterOwnedResources(updatedRecord);
+        Result<Unit> registerResources = _ownedResources.RegisterOwnedResourcesValidated(updatedRecord);
         if (!registerResources.IsSuccess)
         {
-            List<RuleDiagnostic> resourceDiagnostics = new(diagnostics);
+            List<RuleDiagnostic> resourceDiagnostics = diagnostics is null
+                ? new List<RuleDiagnostic>()
+                : new List<RuleDiagnostic>(diagnostics);
             resourceDiagnostics.Add(new RuleDiagnostic(
                 RuleExecutionDiagnosticCodes.OwnedResourceIntentInvalid,
                 AppendDetail(
@@ -1203,7 +1259,9 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 Result<Unit> remove = _ownedResources.Remove(intent.Key);
                 if (!remove.IsSuccess)
                 {
-                    List<RuleDiagnostic> removeDiagnostics = new(diagnostics);
+                    List<RuleDiagnostic> removeDiagnostics = diagnostics is null
+                        ? new List<RuleDiagnostic>()
+                        : new List<RuleDiagnostic>(diagnostics);
                     removeDiagnostics.Add(new RuleDiagnostic(
                         RuleExecutionDiagnosticCodes.OwnedResourceIntentInvalid,
                         AppendDetail(
@@ -1223,17 +1281,20 @@ public sealed class RuleEvaluator : IRuleEvaluator
         return new RuleEvaluationResult(
             true,
             batch.Commands,
-            Array.AsReadOnly(diagnostics.ToArray()),
+            diagnostics is null || diagnostics.Count == 0
+                ? EmptyDiagnostics
+                : Array.AsReadOnly(diagnostics.ToArray()),
             ErrorCode.None);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private ConditionResult EvaluateCondition(
         ConditionNode? node,
-        string pointer,
+        ref ConditionPath path,
         RuleScope scope,
         RuleWakeup wakeup,
         in RuleEvaluationContext context,
-        InstructionCounter counter)
+        ref InstructionCounter counter)
     {
         if (node is null)
         {
@@ -1241,7 +1302,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 ErrorCode.ValidationFailed,
                 RuleExecutionDiagnosticCodes.ConditionNodeNull,
                 "Rule condition node is null.",
-                pointer);
+                path.Pointer);
         }
 
         if (!counter.TryConsume())
@@ -1252,17 +1313,17 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 string.Create(
                     CultureInfo.InvariantCulture,
                     $"Rule instruction budget of {counter.Cap} was exhausted while evaluating the condition."),
-                pointer);
+                path.Pointer);
         }
 
         switch (node)
         {
             case BooleanConstantNode booleanConstant:
-                return ConditionResult.FromValue(new BooleanRuleValue(booleanConstant.Value));
+                return ConditionResult.FromValue(EvalValue.FromBoolean(booleanConstant.Value));
             case Int64ConstantNode int64Constant:
-                return ConditionResult.FromValue(new Int64RuleValue(int64Constant.Value));
+                return ConditionResult.FromValue(EvalValue.FromInt64(int64Constant.Value));
             case Fixed64ConstantNode fixed64Constant:
-                return ConditionResult.FromValue(new Fixed64RuleValue(fixed64Constant.Value));
+                return ConditionResult.FromValue(EvalValue.FromFixed64(fixed64Constant.Value));
             case StringIdConstantNode stringConstant:
                 if (string.IsNullOrWhiteSpace(stringConstant.Value))
                 {
@@ -1270,10 +1331,10 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         ErrorCode.ValidationFailed,
                         RuleExecutionDiagnosticCodes.ConditionInvalidConstant,
                         "Rule string identifier constant is empty.",
-                        pointer);
+                        path.Pointer);
                 }
 
-                return ConditionResult.FromValue(new StringIdRuleValue(stringConstant.Value));
+                return ConditionResult.FromValue(EvalValue.FromStringId(stringConstant.Value));
             case ObjectRefConstantNode objectConstant:
                 if (!IsValidObjectRef(objectConstant.Value))
                 {
@@ -1281,7 +1342,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         ErrorCode.ValidationFailed,
                         RuleExecutionDiagnosticCodes.ConditionInvalidConstant,
                         "Rule object reference constant is not a complete ObjectRef.",
-                        pointer);
+                        path.Pointer);
                 }
 
                 if (objectConstant.Value.World != context.WorldId)
@@ -1290,10 +1351,10 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         ErrorCode.WrongWorld,
                         RuleExecutionDiagnosticCodes.ConditionBindingWorldMismatch,
                         "Rule object reference constant belongs to a different world.",
-                        pointer);
+                        path.Pointer);
                 }
 
-                return ConditionResult.FromValue(new ObjectRefRuleValue(objectConstant.Value));
+                return ConditionResult.FromValue(EvalValue.FromObjectRef(objectConstant.Value));
             case EnumIdConstantNode enumConstant:
                 if (string.IsNullOrWhiteSpace(enumConstant.EnumNamespace) ||
                     string.IsNullOrWhiteSpace(enumConstant.Value))
@@ -1302,15 +1363,15 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         ErrorCode.ValidationFailed,
                         RuleExecutionDiagnosticCodes.ConditionInvalidConstant,
                         "Rule enum identifier constant requires a namespace and value.",
-                        pointer);
+                        path.Pointer);
                 }
 
                 return ConditionResult.FromValue(
-                    new EnumIdRuleValue(enumConstant.EnumNamespace, enumConstant.Value));
+                    EvalValue.FromEnumId(enumConstant.EnumNamespace, enumConstant.Value));
             case LogicalNode logical:
-                return EvaluateLogical(logical, pointer, scope, wakeup, context, counter);
+                return EvaluateLogical(logical, ref path, scope, wakeup, context, ref counter);
             case CompareNode compare:
-                return EvaluateCompare(compare, pointer, scope, wakeup, context, counter);
+                return EvaluateCompare(compare, ref path, scope, wakeup, context, ref counter);
             case AttributeReadNode attributeRead:
                 {
                     if (attributeRead.Binding is null || string.IsNullOrWhiteSpace(attributeRead.AttributeId))
@@ -1319,12 +1380,12 @@ public sealed class RuleEvaluator : IRuleEvaluator
                             ErrorCode.ValidationFailed,
                             RuleExecutionDiagnosticCodes.ConditionBindingInvalid,
                             "Attribute read node has a missing binding or attribute identifier.",
-                            pointer);
+                            path.Pointer);
                     }
 
                     ObjectRefResolution resolved = ResolveObjectBinding(
                         attributeRead.Binding,
-                        pointer,
+                        ref path,
                         scope,
                         wakeup,
                         context);
@@ -1342,10 +1403,10 @@ public sealed class RuleEvaluator : IRuleEvaluator
                             NormalizeErrorCode(value.Error.Code),
                             RuleExecutionDiagnosticCodes.ConditionAttributeQueryFailed,
                             AppendDetail(value.Error.Message, value.Error.Detail),
-                            pointer);
+                            path.Pointer);
                     }
 
-                    return ConditionResult.FromValue(new Fixed64RuleValue(value.Value));
+                    return ConditionResult.FromValue(EvalValue.FromFixed64(value.Value));
                 }
 
             case TagCheckNode tagCheck:
@@ -1356,12 +1417,12 @@ public sealed class RuleEvaluator : IRuleEvaluator
                             ErrorCode.ValidationFailed,
                             RuleExecutionDiagnosticCodes.ConditionBindingInvalid,
                             "Tag check node has a missing binding or tag identifier.",
-                            pointer);
+                            path.Pointer);
                     }
 
                     ObjectRefResolution resolved = ResolveObjectBinding(
                         tagCheck.Binding,
-                        pointer,
+                        ref path,
                         scope,
                         wakeup,
                         context);
@@ -1377,10 +1438,10 @@ public sealed class RuleEvaluator : IRuleEvaluator
                             NormalizeErrorCode(value.Error.Code),
                             RuleExecutionDiagnosticCodes.ConditionTagQueryFailed,
                             AppendDetail(value.Error.Message, value.Error.Detail),
-                            pointer);
+                            path.Pointer);
                     }
 
-                    return ConditionResult.FromValue(new BooleanRuleValue(value.Value));
+                    return ConditionResult.FromValue(EvalValue.FromBoolean(value.Value));
                 }
 
             case FieldReadNode fieldRead:
@@ -1391,12 +1452,12 @@ public sealed class RuleEvaluator : IRuleEvaluator
                             ErrorCode.ValidationFailed,
                             RuleExecutionDiagnosticCodes.ConditionBindingInvalid,
                             "Field read node has a missing binding or field identifier.",
-                            pointer);
+                            path.Pointer);
                     }
 
                     ObjectRefResolution resolved = ResolveSpatialBinding(
                         fieldRead.Binding,
-                        pointer,
+                        ref path,
                         scope,
                         wakeup,
                         context);
@@ -1414,10 +1475,10 @@ public sealed class RuleEvaluator : IRuleEvaluator
                             NormalizeErrorCode(value.Error.Code),
                             RuleExecutionDiagnosticCodes.ConditionFieldQueryFailed,
                             AppendDetail(value.Error.Message, value.Error.Detail),
-                            pointer);
+                            path.Pointer);
                     }
 
-                    return ConditionResult.FromValue(new Fixed64RuleValue(value.Value));
+                    return ConditionResult.FromValue(EvalValue.FromFixed64(value.Value));
                 }
 
             case RelationCountNode relationCount:
@@ -1429,12 +1490,12 @@ public sealed class RuleEvaluator : IRuleEvaluator
                             ErrorCode.ValidationFailed,
                             RuleExecutionDiagnosticCodes.ConditionBindingInvalid,
                             "Relation count node has a missing binding or relation type identifier.",
-                            pointer);
+                            path.Pointer);
                     }
 
                     ObjectRefResolution resolved = ResolveObjectBinding(
                         relationCount.Binding,
-                        pointer,
+                        ref path,
                         scope,
                         wakeup,
                         context);
@@ -1452,30 +1513,31 @@ public sealed class RuleEvaluator : IRuleEvaluator
                             NormalizeErrorCode(value.Error.Code),
                             RuleExecutionDiagnosticCodes.ConditionRelationQueryFailed,
                             AppendDetail(value.Error.Message, value.Error.Detail),
-                            pointer);
+                            path.Pointer);
                     }
 
-                    return ConditionResult.FromValue(new Int64RuleValue(value.Value));
+                    return ConditionResult.FromValue(EvalValue.FromInt64(value.Value));
                 }
 
             case TriggerPayloadFieldNode triggerField:
-                return EvaluateTriggerPayloadField(triggerField, pointer, wakeup, context);
+                return EvaluateTriggerPayloadField(triggerField, ref path, wakeup, context);
             default:
                 return ConditionResult.Failure(
                     ErrorCode.ValidationFailed,
                     RuleExecutionDiagnosticCodes.ConditionUnknownNode,
                     "Rule condition node type is unknown.",
-                    pointer);
+                    path.Pointer);
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private ConditionResult EvaluateLogical(
         LogicalNode logical,
-        string pointer,
+        ref ConditionPath path,
         RuleScope scope,
         RuleWakeup wakeup,
         in RuleEvaluationContext context,
-        InstructionCounter counter)
+        ref InstructionCounter counter)
     {
         if (logical.Op is not (ConditionOp.And or ConditionOp.Or or ConditionOp.Not))
         {
@@ -1483,7 +1545,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 ErrorCode.ValidationFailed,
                 RuleExecutionDiagnosticCodes.ConditionInvalidLogical,
                 "Logical node operator must be And, Or, or Not.",
-                pointer);
+                path.Pointer);
         }
 
         IReadOnlyList<ConditionNode>? children = logical.Children;
@@ -1493,7 +1555,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 ErrorCode.ValidationFailed,
                 RuleExecutionDiagnosticCodes.ConditionInvalidLogical,
                 "Logical node requires a non-empty child list.",
-                pointer);
+                path.Pointer);
         }
 
         if (logical.Op == ConditionOp.Not && children.Count != 1)
@@ -1502,29 +1564,31 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 ErrorCode.ValidationFailed,
                 RuleExecutionDiagnosticCodes.ConditionInvalidLogical,
                 "Logical Not node requires exactly one child.",
-                pointer);
+                path.Pointer);
         }
 
         if (logical.Op == ConditionOp.And)
         {
             for (int index = 0; index < children.Count; index++)
             {
-                string childPointer = pointer + "/children/" +
-                    index.ToString(CultureInfo.InvariantCulture);
+                path.PushChild(index);
                 ConditionResult child = EvaluateCondition(
                     children[index],
-                    childPointer,
+                    ref path,
                     scope,
                     wakeup,
                     context,
-                    counter);
+                    ref counter);
                 if (!child.Success)
                 {
+                    path.Pop();
                     return child;
                 }
 
-                if (child.Value is not BooleanRuleValue booleanChild)
+                if (child.Value.Type != RuleValueType.Boolean)
                 {
+                    string childPointer = path.Pointer;
+                    path.Pop();
                     return ConditionResult.Failure(
                         ErrorCode.SchemaMismatch,
                         RuleExecutionDiagnosticCodes.ConditionLogicalTypeMismatch,
@@ -1532,35 +1596,39 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         childPointer);
                 }
 
-                if (!booleanChild.Value)
+                bool childValue = child.Value.Boolean;
+                path.Pop();
+                if (!childValue)
                 {
-                    return ConditionResult.FromValue(new BooleanRuleValue(false));
+                    return ConditionResult.FromValue(EvalValue.FromBoolean(false));
                 }
             }
 
-            return ConditionResult.FromValue(new BooleanRuleValue(true));
+            return ConditionResult.FromValue(EvalValue.FromBoolean(true));
         }
 
         if (logical.Op == ConditionOp.Or)
         {
             for (int index = 0; index < children.Count; index++)
             {
-                string childPointer = pointer + "/children/" +
-                    index.ToString(CultureInfo.InvariantCulture);
+                path.PushChild(index);
                 ConditionResult child = EvaluateCondition(
                     children[index],
-                    childPointer,
+                    ref path,
                     scope,
                     wakeup,
                     context,
-                    counter);
+                    ref counter);
                 if (!child.Success)
                 {
+                    path.Pop();
                     return child;
                 }
 
-                if (child.Value is not BooleanRuleValue booleanChild)
+                if (child.Value.Type != RuleValueType.Boolean)
                 {
+                    string childPointer = path.Pointer;
+                    path.Pop();
                     return ConditionResult.Failure(
                         ErrorCode.SchemaMismatch,
                         RuleExecutionDiagnosticCodes.ConditionLogicalTypeMismatch,
@@ -1568,30 +1636,35 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         childPointer);
                 }
 
-                if (booleanChild.Value)
+                bool childValue = child.Value.Boolean;
+                path.Pop();
+                if (childValue)
                 {
-                    return ConditionResult.FromValue(new BooleanRuleValue(true));
+                    return ConditionResult.FromValue(EvalValue.FromBoolean(true));
                 }
             }
 
-            return ConditionResult.FromValue(new BooleanRuleValue(false));
+            return ConditionResult.FromValue(EvalValue.FromBoolean(false));
         }
 
-        string notPointer = pointer + "/children/0";
+        path.PushChild(0);
         ConditionResult notChild = EvaluateCondition(
             children[0],
-            notPointer,
+            ref path,
             scope,
             wakeup,
             context,
-            counter);
+            ref counter);
         if (!notChild.Success)
         {
+            path.Pop();
             return notChild;
         }
 
-        if (notChild.Value is not BooleanRuleValue booleanNotChild)
+        if (notChild.Value.Type != RuleValueType.Boolean)
         {
+            string notPointer = path.Pointer;
+            path.Pop();
             return ConditionResult.Failure(
                 ErrorCode.SchemaMismatch,
                 RuleExecutionDiagnosticCodes.ConditionLogicalTypeMismatch,
@@ -1599,16 +1672,19 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 notPointer);
         }
 
-        return ConditionResult.FromValue(new BooleanRuleValue(!booleanNotChild.Value));
+        bool notValue = notChild.Value.Boolean;
+        path.Pop();
+        return ConditionResult.FromValue(EvalValue.FromBoolean(!notValue));
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private ConditionResult EvaluateCompare(
         CompareNode compare,
-        string pointer,
+        ref ConditionPath path,
         RuleScope scope,
         RuleWakeup wakeup,
         in RuleEvaluationContext context,
-        InstructionCounter counter)
+        ref InstructionCounter counter)
     {
         if (!IsDefinedComparisonOperator(compare.Operator))
         {
@@ -1616,35 +1692,42 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 ErrorCode.ValidationFailed,
                 RuleExecutionDiagnosticCodes.ConditionCompareInvalidOperator,
                 "Comparison operator is not defined.",
-                pointer);
+                path.Pointer);
         }
 
+        path.PushLeft();
         ConditionResult leftResult = EvaluateCondition(
             compare.Left,
-            pointer + "/left",
+            ref path,
             scope,
             wakeup,
             context,
-            counter);
+            ref counter);
         if (!leftResult.Success)
         {
+            path.Pop();
             return leftResult;
         }
 
+        path.Pop();
+        path.PushRight();
         ConditionResult rightResult = EvaluateCondition(
             compare.Right,
-            pointer + "/right",
+            ref path,
             scope,
             wakeup,
             context,
-            counter);
+            ref counter);
         if (!rightResult.Success)
         {
+            path.Pop();
             return rightResult;
         }
 
-        RuleValue left = leftResult.Value!;
-        RuleValue right = rightResult.Value!;
+        path.Pop();
+
+        EvalValue left = leftResult.Value;
+        EvalValue right = rightResult.Value;
         if (left.Type != right.Type)
         {
             return ConditionResult.Failure(
@@ -1653,74 +1736,58 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 string.Create(
                     CultureInfo.InvariantCulture,
                     $"Comparison operand types do not match: left {left.Type}, right {right.Type}."),
-                pointer);
+                path.Pointer);
         }
 
-        if (left is ObjectRefRuleValue leftObject && right is ObjectRefRuleValue rightObject)
+        if (left.Type == RuleValueType.ObjectRef)
         {
-            if (!IsValidObjectRef(leftObject.Value) || !IsValidObjectRef(rightObject.Value))
+            if (!IsValidObjectRef(left.ObjectRef) || !IsValidObjectRef(right.ObjectRef))
             {
                 return ConditionResult.Failure(
                     ErrorCode.ValidationFailed,
                     RuleExecutionDiagnosticCodes.ConditionInvalidConstant,
                     "Comparison object reference operand is not a complete ObjectRef.",
-                    pointer);
+                    path.Pointer);
             }
 
-            if (leftObject.Value.World != context.WorldId ||
-                rightObject.Value.World != context.WorldId)
+            if (left.ObjectRef.World != context.WorldId ||
+                right.ObjectRef.World != context.WorldId)
             {
                 return ConditionResult.Failure(
                     ErrorCode.WrongWorld,
                     RuleExecutionDiagnosticCodes.ConditionBindingWorldMismatch,
                     "Comparison object reference operand belongs to a different world.",
-                    pointer);
+                    path.Pointer);
             }
         }
 
         if (compare.Operator is ComparisonOperator.Equal or ComparisonOperator.NotEqual)
         {
-            Result<bool> equality = RuleValueComparer.AreEqual(left, right);
-            if (!equality.IsSuccess)
-            {
-                return ConditionResult.Failure(
-                    NormalizeErrorCode(equality.Error.Code),
-                    RuleExecutionDiagnosticCodes.ConditionCompareTypeMismatch,
-                    AppendDetail(equality.Error.Message, equality.Error.Detail),
-                    pointer);
-            }
-
-            bool equalResult = compare.Operator == ComparisonOperator.Equal
-                ? equality.Value
-                : !equality.Value;
-            return ConditionResult.FromValue(new BooleanRuleValue(equalResult));
+            bool equal = EqualValues(left, right);
+            bool equalResult = compare.Operator == ComparisonOperator.Equal ? equal : !equal;
+            return ConditionResult.FromValue(EvalValue.FromBoolean(equalResult));
         }
 
         int comparison;
-        switch (left)
+        switch (left.Type)
         {
-            case Int64RuleValue leftInt64 when right is Int64RuleValue rightInt64:
-                comparison = leftInt64.Value.CompareTo(rightInt64.Value);
+            case RuleValueType.Int64:
+                comparison = left.Int64.CompareTo(right.Int64);
                 break;
-            case Fixed64RuleValue leftFixed when right is Fixed64RuleValue rightFixed:
-                comparison = leftFixed.Value.Raw.CompareTo(rightFixed.Value.Raw);
+            case RuleValueType.Fixed64:
+                comparison = left.Fixed64.Raw.CompareTo(right.Fixed64.Raw);
                 break;
-            case StringIdRuleValue leftString when right is StringIdRuleValue rightString:
-                comparison = string.CompareOrdinal(leftString.Value, rightString.Value);
+            case RuleValueType.StringId:
+                comparison = string.CompareOrdinal(left.StringValue, right.StringValue);
                 break;
-            case EnumIdRuleValue leftEnum when right is EnumIdRuleValue rightEnum:
+            case RuleValueType.EnumId:
                 {
-                    Result<int> enumComparison = RuleValueComparer.CompareEnumId(leftEnum, rightEnum);
-                    if (!enumComparison.IsSuccess)
-                    {
-                        return ConditionResult.Failure(
-                            NormalizeErrorCode(enumComparison.Error.Code),
-                            RuleExecutionDiagnosticCodes.ConditionCompareTypeMismatch,
-                            AppendDetail(enumComparison.Error.Message, enumComparison.Error.Detail),
-                            pointer);
-                    }
-
-                    comparison = enumComparison.Value;
+                    int namespaceComparison = string.CompareOrdinal(
+                        left.EnumNamespace,
+                        right.EnumNamespace);
+                    comparison = namespaceComparison != 0
+                        ? namespaceComparison
+                        : string.CompareOrdinal(left.EnumValue, right.EnumValue);
                     break;
                 }
 
@@ -1731,7 +1798,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                     string.Create(
                         CultureInfo.InvariantCulture,
                         $"Comparison operator {compare.Operator} is not supported for type {left.Type}."),
-                    pointer);
+                    path.Pointer);
         }
 
         bool ordered = compare.Operator switch
@@ -1742,12 +1809,37 @@ public sealed class RuleEvaluator : IRuleEvaluator
             ComparisonOperator.GreaterOrEqual => comparison >= 0,
             _ => false,
         };
-        return ConditionResult.FromValue(new BooleanRuleValue(ordered));
+        return ConditionResult.FromValue(EvalValue.FromBoolean(ordered));
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static bool EqualValues(EvalValue left, EvalValue right)
+    {
+        return left.Type switch
+        {
+            RuleValueType.Boolean => left.Boolean == right.Boolean,
+            RuleValueType.Int64 => left.Int64 == right.Int64,
+            RuleValueType.Fixed64 => left.Fixed64.Raw == right.Fixed64.Raw,
+            RuleValueType.StringId => string.Equals(
+                left.StringValue,
+                right.StringValue,
+                StringComparison.Ordinal),
+            RuleValueType.ObjectRef => left.ObjectRef.Equals(right.ObjectRef),
+            RuleValueType.EnumId =>
+                string.Equals(left.EnumNamespace, right.EnumNamespace, StringComparison.Ordinal) &&
+                string.Equals(left.EnumValue, right.EnumValue, StringComparison.Ordinal),
+            RuleValueType.Vector3Fixed =>
+                left.VectorX.Raw == right.VectorX.Raw &&
+                left.VectorY.Raw == right.VectorY.Raw &&
+                left.VectorZ.Raw == right.VectorZ.Raw,
+            _ => false,
+        };
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private ConditionResult EvaluateTriggerPayloadField(
         TriggerPayloadFieldNode node,
-        string pointer,
+        ref ConditionPath path,
         RuleWakeup wakeup,
         in RuleEvaluationContext context)
     {
@@ -1757,31 +1849,47 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 ErrorCode.SchemaMismatch,
                 RuleExecutionDiagnosticCodes.ConditionTriggerFieldSchemaMismatch,
                 "Trigger payload field node result type does not match its expected type.",
-                pointer);
+                path.Pointer);
         }
 
-        Result<TriggerPayloadFieldDefinition> fieldValidation =
-            TriggerPayloadFieldValidator.ValidateRead(
-                _triggerSchemas,
-                wakeup.Signal,
-                node.PayloadSchema,
-                node.PayloadSchemaVersion,
-                node.NamespacedFieldId,
-                node.ExpectedType);
-        if (!fieldValidation.IsSuccess)
+        TriggerPayloadFieldDefinition fieldDefinition;
+        if (wakeup.Signal.PayloadSchema == node.PayloadSchema &&
+            wakeup.Signal.PayloadSchemaVersion == node.PayloadSchemaVersion &&
+            _fieldValidationCache.TryGetValue(node, out FieldValidationCache? cachedValidation))
         {
-            ErrorCode errorCode = NormalizeErrorCode(fieldValidation.Error.Code);
-            string diagnosticCode = fieldValidation.Error.Code switch
+            fieldDefinition = cachedValidation.Definition;
+        }
+        else
+        {
+            Result<TriggerPayloadFieldDefinition> fieldValidation =
+                TriggerPayloadFieldValidator.ValidateRead(
+                    _triggerSchemas,
+                    wakeup.Signal,
+                    node.PayloadSchema,
+                    node.PayloadSchemaVersion,
+                    node.NamespacedFieldId,
+                    node.ExpectedType);
+            if (!fieldValidation.IsSuccess)
             {
-                ErrorCode.SchemaMismatch => RuleExecutionDiagnosticCodes.ConditionTriggerFieldSchemaMismatch,
-                ErrorCode.NotFound => RuleExecutionDiagnosticCodes.ConditionTriggerFieldNotFound,
-                _ => RuleExecutionDiagnosticCodes.ConditionTriggerFieldInvalid,
-            };
-            return ConditionResult.Failure(
-                errorCode,
-                diagnosticCode,
-                AppendDetail(fieldValidation.Error.Message, fieldValidation.Error.Detail),
-                pointer);
+                ErrorCode errorCode = NormalizeErrorCode(fieldValidation.Error.Code);
+                string diagnosticCode = fieldValidation.Error.Code switch
+                {
+                    ErrorCode.SchemaMismatch => RuleExecutionDiagnosticCodes.ConditionTriggerFieldSchemaMismatch,
+                    ErrorCode.NotFound => RuleExecutionDiagnosticCodes.ConditionTriggerFieldNotFound,
+                    _ => RuleExecutionDiagnosticCodes.ConditionTriggerFieldInvalid,
+                };
+                return ConditionResult.Failure(
+                    errorCode,
+                    diagnosticCode,
+                    AppendDetail(fieldValidation.Error.Message, fieldValidation.Error.Detail),
+                    path.Pointer);
+            }
+
+            fieldDefinition = fieldValidation.Value;
+            if (!_fieldValidationCache.TryGetValue(node, out _))
+            {
+                _fieldValidationCache.GetValue(node, _ => new FieldValidationCache(fieldDefinition));
+            }
         }
 
         Result<RuleValue> read = context.Query.ReadTriggerField(
@@ -1796,40 +1904,46 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 NormalizeErrorCode(read.Error.Code),
                 RuleExecutionDiagnosticCodes.ConditionTriggerFieldReadFailed,
                 AppendDetail(read.Error.Message, read.Error.Detail),
-                pointer);
+                path.Pointer);
         }
 
-        Result<RuleValue> decoded = TriggerPayloadFieldValidator.ValidateDecodedValue(
-            fieldValidation.Value,
-            read.Value);
-        if (!decoded.IsSuccess)
+        RuleValue? readValue = read.Value;
+        if (readValue is null)
         {
-            ErrorCode errorCode = NormalizeErrorCode(decoded.Error.Code);
-            string diagnosticCode = errorCode == ErrorCode.SchemaMismatch
-                ? RuleExecutionDiagnosticCodes.ConditionTriggerFieldTypeMismatch
-                : RuleExecutionDiagnosticCodes.ConditionTriggerFieldInvalid;
             return ConditionResult.Failure(
-                errorCode,
-                diagnosticCode,
-                AppendDetail(decoded.Error.Message, decoded.Error.Detail),
-                pointer);
+                ErrorCode.InvalidArgument,
+                RuleExecutionDiagnosticCodes.ConditionTriggerFieldInvalid,
+                "Rule value is null.",
+                path.Pointer);
         }
 
-        if (decoded.Value.Type != node.ExpectedType)
+        if (readValue.Type != fieldDefinition.ValueType)
+        {
+            return ConditionResult.Failure(
+                ErrorCode.SchemaMismatch,
+                RuleExecutionDiagnosticCodes.ConditionTriggerFieldTypeMismatch,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Rule value type does not match the expected type. " +
+                    $"ExpectedType: {fieldDefinition.ValueType}; ActualType: {readValue.Type}."),
+                path.Pointer);
+        }
+
+        if (readValue.Type != node.ExpectedType)
         {
             return ConditionResult.Failure(
                 ErrorCode.SchemaMismatch,
                 RuleExecutionDiagnosticCodes.ConditionTriggerFieldTypeMismatch,
                 "Trigger payload field decoded type does not match the expected type.",
-                pointer);
+                path.Pointer);
         }
 
-        return ConditionResult.FromValue(decoded.Value);
+        return ConditionResult.FromValue(EvalValue.FromRuleValue(readValue));
     }
 
     private ObjectRefResolution ResolveObjectBinding(
         ObjectBinding binding,
-        string pointer,
+        ref ConditionPath path,
         RuleScope scope,
         RuleWakeup wakeup,
         in RuleEvaluationContext context)
@@ -1843,10 +1957,10 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         ErrorCode.ValidationFailed,
                         RuleExecutionDiagnosticCodes.ConditionBindingMissing,
                         "Rule scope anchor is not present for condition evaluation.",
-                        pointer);
+                        path.Pointer);
                 }
 
-                return ValidateConditionObjectRef(anchor, pointer, context);
+                return ValidateConditionObjectRef(anchor, ref path, context);
             case ObjectBindingKind.EventSource:
             case ObjectBindingKind.EventTarget:
                 if (wakeup.Signal.Subject is not { } subject)
@@ -1855,10 +1969,10 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         ErrorCode.ValidationFailed,
                         RuleExecutionDiagnosticCodes.ConditionBindingMissing,
                         "Trigger signal subject is not present for condition evaluation.",
-                        pointer);
+                        path.Pointer);
                 }
 
-                return ValidateConditionObjectRef(subject, pointer, context);
+                return ValidateConditionObjectRef(subject, ref path, context);
             case ObjectBindingKind.Explicit:
                 if (binding.ExplicitReference is not { } explicitReference)
                 {
@@ -1866,22 +1980,22 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         ErrorCode.ValidationFailed,
                         RuleExecutionDiagnosticCodes.ConditionBindingMissing,
                         "Explicit object binding has no explicit reference.",
-                        pointer);
+                        path.Pointer);
                 }
 
-                return ValidateConditionObjectRef(explicitReference, pointer, context);
+                return ValidateConditionObjectRef(explicitReference, ref path, context);
             default:
                 return ObjectRefResolution.Failure(
                     ErrorCode.ValidationFailed,
                     RuleExecutionDiagnosticCodes.ConditionBindingInvalid,
                     "Object binding kind is not defined.",
-                    pointer);
+                    path.Pointer);
         }
     }
 
     private ObjectRefResolution ResolveSpatialBinding(
         SpatialBinding binding,
-        string pointer,
+        ref ConditionPath path,
         RuleScope scope,
         RuleWakeup wakeup,
         in RuleEvaluationContext context)
@@ -1895,10 +2009,10 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         ErrorCode.ValidationFailed,
                         RuleExecutionDiagnosticCodes.ConditionBindingMissing,
                         "Rule scope anchor is not present for condition evaluation.",
-                        pointer);
+                        path.Pointer);
                 }
 
-                return ValidateConditionObjectRef(anchor, pointer, context);
+                return ValidateConditionObjectRef(anchor, ref path, context);
             case SpatialBindingKind.EventSubject:
                 if (wakeup.Signal.Subject is not { } subject)
                 {
@@ -1906,10 +2020,10 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         ErrorCode.ValidationFailed,
                         RuleExecutionDiagnosticCodes.ConditionBindingMissing,
                         "Trigger signal subject is not present for condition evaluation.",
-                        pointer);
+                        path.Pointer);
                 }
 
-                return ValidateConditionObjectRef(subject, pointer, context);
+                return ValidateConditionObjectRef(subject, ref path, context);
             case SpatialBindingKind.Explicit:
                 if (binding.ExplicitReference is not { } explicitReference)
                 {
@@ -1917,22 +2031,22 @@ public sealed class RuleEvaluator : IRuleEvaluator
                         ErrorCode.ValidationFailed,
                         RuleExecutionDiagnosticCodes.ConditionBindingMissing,
                         "Explicit spatial binding has no explicit reference.",
-                        pointer);
+                        path.Pointer);
                 }
 
-                return ValidateConditionObjectRef(explicitReference, pointer, context);
+                return ValidateConditionObjectRef(explicitReference, ref path, context);
             default:
                 return ObjectRefResolution.Failure(
                     ErrorCode.ValidationFailed,
                     RuleExecutionDiagnosticCodes.ConditionBindingInvalid,
                     "Spatial binding kind is not defined.",
-                    pointer);
+                    path.Pointer);
         }
     }
 
     private static ObjectRefResolution ValidateConditionObjectRef(
         ObjectRef reference,
-        string pointer,
+        ref ConditionPath path,
         in RuleEvaluationContext context)
     {
         if (!IsValidObjectRef(reference))
@@ -1941,7 +2055,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 ErrorCode.ValidationFailed,
                 RuleExecutionDiagnosticCodes.ConditionBindingInvalid,
                 "Object binding reference is not a complete ObjectRef.",
-                pointer);
+                path.Pointer);
         }
 
         if (reference.World != context.WorldId)
@@ -1950,7 +2064,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 ErrorCode.WrongWorld,
                 RuleExecutionDiagnosticCodes.ConditionBindingWorldMismatch,
                 "Object binding reference belongs to a different world.",
-                pointer);
+                path.Pointer);
         }
 
         return ObjectRefResolution.Success(reference);
@@ -1996,6 +2110,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
         return TimeResolution.Success(provided.Value);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static Result<Unit> MatchTrigger(RuleDefinition definition, TriggerSignal signal)
     {
         IReadOnlyList<TriggerPlan>? triggers = definition.Triggers;
@@ -2188,7 +2303,9 @@ public sealed class RuleEvaluator : IRuleEvaluator
         return Skip(finalDiagnostics);
     }
 
-    private static Result<IReadOnlyList<OwnedResourceIntent>> BuildSubscriptionResourceIntents(
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private Result<IReadOnlyList<OwnedResourceIntent>> BuildSubscriptionResourceIntents(
+        CompiledRulePlan plan,
         RuleDefinition definition,
         RuleInstanceRecord instance)
     {
@@ -2200,13 +2317,9 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 "Rule definition trigger list is null."));
         }
 
-        HashSet<OwnedResourceKey> existing = new();
-        for (int index = 0; index < instance.OwnedResources.Count; index++)
-        {
-            existing.Add(instance.OwnedResources[index]);
-        }
-
-        List<OwnedResourceIntent> intents = new();
+        RulePlanMetadata metadata = GetPlanMetadata(plan);
+        IReadOnlyList<OwnedResourceKey> existing = instance.OwnedResources;
+        List<OwnedResourceIntent>? intents = null;
         for (int ordinal = 0; ordinal < triggers.Count; ordinal++)
         {
             TriggerPlan? trigger = triggers[ordinal];
@@ -2218,35 +2331,108 @@ public sealed class RuleEvaluator : IRuleEvaluator
                     "Ordinal=" + ordinal.ToString(CultureInfo.InvariantCulture) + "."));
             }
 
-            Result<string> stableKey = RuleOwnedResourceKeys.CreateStableTriggerSubscriptionKey(ordinal, trigger);
-            if (!stableKey.IsSuccess)
+            TriggerKeyInfo keyInfo = metadata.GetTriggerKeyInfo(ordinal);
+            if (!keyInfo.IsSuccess)
             {
-                return Result<IReadOnlyList<OwnedResourceIntent>>.Failure(stableKey.Error);
+                return Result<IReadOnlyList<OwnedResourceIntent>>.Failure(keyInfo.Error);
             }
 
-            Result<OwnedResourceKey> resourceKey =
-                RuleOwnedResourceKeys.CreateSubscriptionKey(instance.InstanceId, stableKey.Value);
-            if (!resourceKey.IsSuccess)
+            StableId resourceId;
+            if (!TryGetCachedSubscriptionId(instance.InstanceId, keyInfo.Ordinal, out resourceId))
             {
-                return Result<IReadOnlyList<OwnedResourceIntent>>.Failure(resourceKey.Error);
+                Result<OwnedResourceKey> resourceKey =
+                    RuleOwnedResourceKeys.CreateSubscriptionKeyFromOrdinal(instance.InstanceId, keyInfo.Ordinal);
+                if (!resourceKey.IsSuccess)
+                {
+                    return Result<IReadOnlyList<OwnedResourceIntent>>.Failure(resourceKey.Error);
+                }
+
+                resourceId = resourceKey.Value.ResourceId;
+                CacheSubscriptionId(instance.InstanceId, keyInfo.Ordinal, resourceId);
             }
 
-            if (existing.Add(resourceKey.Value))
+            OwnedResourceKey candidate = new(
+                instance.InstanceId,
+                RuleOwnedResourceKeys.SubscriptionResourceKindId,
+                resourceId);
+            bool alreadyOwned = false;
+            for (int index = 0; index < existing.Count; index++)
             {
-                intents.Add(new OwnedResourceIntent(OwnedResourceOperation.Add, resourceKey.Value));
+                if (existing[index] == candidate)
+                {
+                    alreadyOwned = true;
+                    break;
+                }
+            }
+
+            if (!alreadyOwned)
+            {
+                intents ??= new List<OwnedResourceIntent>(triggers.Count);
+                intents.Add(new OwnedResourceIntent(OwnedResourceOperation.Add, candidate));
             }
         }
 
-        return Result<IReadOnlyList<OwnedResourceIntent>>.Success(Array.AsReadOnly(intents.ToArray()));
+        return Result<IReadOnlyList<OwnedResourceIntent>>.Success(
+            intents is null
+                ? EmptyResourceIntents
+                : Array.AsReadOnly(intents.ToArray()));
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private RulePlanMetadata GetPlanMetadata(CompiledRulePlan plan)
+    {
+        PlanMetadataCacheEntry? cached = Volatile.Read(ref _lastPlanMetadata);
+        if (cached is not null && ReferenceEquals(cached.Plan, plan))
+        {
+            return cached.Metadata;
+        }
+
+        RulePlanMetadata metadata = _planMetadata.GetValue(
+            plan,
+            static compiledPlan => new RulePlanMetadata(compiledPlan.Definition));
+        Volatile.Write(ref _lastPlanMetadata, new PlanMetadataCacheEntry(plan, metadata));
+        return metadata;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private bool TryGetCachedSubscriptionId(
+        StableId ownerInstanceId,
+        ulong ordinal,
+        out StableId resourceId)
+    {
+        lock (_subscriptionKeyCacheSync)
+        {
+            return _subscriptionKeyCache.TryGetValue(
+                new SubscriptionKeyCacheKey(ownerInstanceId, ordinal),
+                out resourceId);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void CacheSubscriptionId(StableId ownerInstanceId, ulong ordinal, StableId resourceId)
+    {
+        lock (_subscriptionKeyCacheSync)
+        {
+            if (_subscriptionKeyCache.Count < MaxSubscriptionKeyCacheEntries)
+            {
+                _subscriptionKeyCache[new SubscriptionKeyCacheKey(ownerInstanceId, ordinal)] = resourceId;
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static Result<IReadOnlyList<OwnedResourceKey>> ApplyResourceIntents(
         RuleInstanceRecord instance,
         IReadOnlyList<OwnedResourceIntent> intents)
     {
         Result<IReadOnlyList<OwnedResourceKey>> sorted =
-            RuleOwnedResourceKeys.Sort(instance.OwnedResources);
+            RuleOwnedResourceKeys.SortForEvaluation(instance.OwnedResources);
         if (!sorted.IsSuccess)
+        {
+            return sorted;
+        }
+
+        if (intents.Count == 0)
         {
             return sorted;
         }
@@ -2302,6 +2488,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
         return Result<IReadOnlyList<OwnedResourceKey>>.Success(current);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private ActivationRecordOutcome ComputeActivatedRecord(
         RuleInstanceRecord instance,
         RuleDefinition definition,
@@ -2451,106 +2638,209 @@ public sealed class RuleEvaluator : IRuleEvaluator
             ExpiresAt = expiresAt,
             NextDueTime = nextDueTime,
             CooldownUntil = cooldownUntil,
-            OwnedResources = ownedResources,
         };
-        Result<Unit> validation = RuleInstanceContractValidator.Validate(updated);
-        if (!validation.IsSuccess)
+        if (!ReferenceEquals(ownedResources, instance.OwnedResources))
         {
-            return ActivationRecordOutcome.Failure(
-                ErrorCode.ValidationFailed,
-                RuleExecutionDiagnosticCodes.InstanceRecordInvalid,
-                AppendDetail(validation.Error.Message, validation.Error.Detail),
-                "/instance");
+            updated = updated with { OwnedResources = ownedResources };
+        }
+
+        if (!IsStructurallyValidInstance(updated))
+        {
+            Result<Unit> validation = RuleInstanceContractValidator.Validate(updated);
+            if (!validation.IsSuccess)
+            {
+                return ActivationRecordOutcome.Failure(
+                    ErrorCode.ValidationFailed,
+                    RuleExecutionDiagnosticCodes.InstanceRecordInvalid,
+                    AppendDetail(validation.Error.Message, validation.Error.Detail),
+                    "/instance");
+            }
         }
 
         return ActivationRecordOutcome.Success(updated);
     }
 
-    private static RuleActionBatch? BuildBatch(
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static bool IsStructurallyValidInstance(RuleInstanceRecord instance)
+    {
+        if (instance.InstanceId.IsEmpty)
+        {
+            return false;
+        }
+
+        DefinitionRef definition = instance.Definition;
+        if (string.IsNullOrWhiteSpace(definition.Id.Namespace) ||
+            string.IsNullOrWhiteSpace(definition.Id.Name) ||
+            !definition.Version.IsValid ||
+            string.IsNullOrWhiteSpace(definition.ContentHash))
+        {
+            return false;
+        }
+
+        RuleScope? scope = instance.Scope;
+        if (scope is null ||
+            scope.Kind is < RuleScopeKind.World or > RuleScopeKind.Explicit ||
+            string.IsNullOrWhiteSpace(scope.ScopeKey))
+        {
+            return false;
+        }
+
+        if (!RuleInstanceStateMachine.IsDefined(instance.State) ||
+            instance.InstalledTick < 0 ||
+            instance.LastEvaluatedTick < 0 ||
+            instance.StackCount < 0 ||
+            instance.ActivationCount < 0)
+        {
+            return false;
+        }
+
+        if (instance.ExpiresAt is { } expiresAt &&
+            string.IsNullOrWhiteSpace(expiresAt.Domain.Value))
+        {
+            return false;
+        }
+
+        if (instance.NextDueTime is { } nextDue &&
+            string.IsNullOrWhiteSpace(nextDue.Domain.Value))
+        {
+            return false;
+        }
+
+        if (instance.CooldownUntil is { } cooldownUntil &&
+            string.IsNullOrWhiteSpace(cooldownUntil.Domain.Value))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(instance.StateSchema.Value) ||
+            instance.StateSchemaVersion <= 0)
+        {
+            return false;
+        }
+
+        IReadOnlyList<OwnedResourceKey>? resources = instance.OwnedResources;
+        if (resources is null)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < resources.Count; index++)
+        {
+            OwnedResourceKey resource = resources[index];
+            if (resource.OwnerInstanceId.IsEmpty ||
+                string.IsNullOrWhiteSpace(resource.ResourceKindId) ||
+                resource.ResourceId.IsEmpty)
+            {
+                return false;
+            }
+
+            for (int previousIndex = 0; previousIndex < index; previousIndex++)
+            {
+                if (resources[previousIndex] == resource)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private RuleActionBatch? BuildBatch(
         RuleInstanceRecord instance,
         RuleDefinition definition,
         CompiledRulePlan plan,
-        IReadOnlyList<PlannedRuleAction> plannedActions,
+        PlannedActionData[] plannedActions,
+        int plannedActionCount,
         IReadOnlyList<OwnedResourceIntent> resourceIntents,
         in RuleEvaluationContext context,
         TriggerSignal signal,
         ushort causalDepth,
         int targetCount,
         int instructionUsed,
+        out long expectedInstanceVersion,
         out ErrorCode errorCode,
         out RuleDiagnostic? diagnostic)
     {
-        List<ICommand> commands = new();
-        List<RuleActionCommandSource> sources = new();
-        for (int plannedIndex = 0; plannedIndex < plannedActions.Count; plannedIndex++)
+        ICommand[] commands;
+        RuleActionCommandSource[] sources;
+        int commandCount;
+        if (plannedActionCount == 1)
         {
-            PlannedRuleAction planned = plannedActions[plannedIndex];
-            for (int commandIndex = 0; commandIndex < planned.Commands.Count; commandIndex++)
+            PlannedActionData onlyPlanned = plannedActions[0];
+            commands = onlyPlanned.Commands;
+            commandCount = commands.Length;
+            sources = new RuleActionCommandSource[commandCount];
+            for (int commandOrdinal = 0; commandOrdinal < commandCount; commandOrdinal++)
             {
-                ICommand command = planned.Commands[commandIndex];
-                int commandOrdinal = commands.Count;
-                commands.Add(command);
-                sources.Add(new RuleActionCommandSource(
+                sources[commandOrdinal] = new RuleActionCommandSource(
                     commandOrdinal,
-                    planned.ActionOrdinal,
-                    planned.Kind,
-                    planned.Target));
+                    onlyPlanned.ActionOrdinal,
+                    onlyPlanned.Kind,
+                    onlyPlanned.Target);
             }
         }
-
-        Result<StableId> batchIdResult = StableIdDerivation.Derive(
-            instance.InstanceId,
-            "gsr.rule.action-batch",
-            unchecked((ulong)instance.ActivationCount));
-        if (!batchIdResult.IsSuccess)
+        else
         {
-            errorCode = NormalizeErrorCode(batchIdResult.Error.Code);
-            diagnostic = new RuleDiagnostic(
-                RuleExecutionDiagnosticCodes.InstanceRecordInvalid,
-                AppendDetail(batchIdResult.Error.Message, batchIdResult.Error.Detail),
-                "/batch/batchId",
-                true);
-            return null;
+            commandCount = 0;
+            for (int plannedIndex = 0; plannedIndex < plannedActionCount; plannedIndex++)
+            {
+                commandCount += plannedActions[plannedIndex].Commands.Length;
+            }
+
+            commands = new ICommand[commandCount];
+            sources = new RuleActionCommandSource[commandCount];
+            int commandOrdinal = 0;
+            for (int plannedIndex = 0; plannedIndex < plannedActionCount; plannedIndex++)
+            {
+                PlannedActionData planned = plannedActions[plannedIndex];
+                for (int commandIndex = 0; commandIndex < planned.Commands.Length; commandIndex++)
+                {
+                    commands[commandOrdinal] = planned.Commands[commandIndex];
+                    sources[commandOrdinal] = new RuleActionCommandSource(
+                        commandOrdinal,
+                        planned.ActionOrdinal,
+                        planned.Kind,
+                        planned.Target);
+                    commandOrdinal++;
+                }
+            }
         }
 
         int batchOrdinal = instance.ActivationCount > int.MaxValue
             ? int.MaxValue
             : (int)instance.ActivationCount;
-        string idempotencyKey = string.Create(
-            CultureInfo.InvariantCulture,
-            $"rule-batch:{instance.InstanceId.High:x16}:{instance.InstanceId.Low:x16}:{instance.ActivationCount}");
         RuleExecutionBudget budget = definition.Budget;
-        RuleActionBatchBudget batchBudget = new(
-            budget.MaxInstructions,
-            budget.MaxTargets,
-            budget.MaxCommands,
-            budget.MaxEvents,
-            budget.MaxCausalDepth,
-            budget.MaxActivationsPerWindow,
+        RuleActionBatchBudget batchBudget = GetPlanMetadata(plan).GetBatchBudget(
+            budget,
             instructionUsed,
             targetCount,
-            plannedActions.Count,
-            commands.Count,
+            plannedActionCount,
+            commandCount,
             resourceIntents.Count,
             causalDepth);
+        expectedInstanceVersion = RuleActionBatch.ComputeInstanceVersion(instance);
         RuleActionBatch batch = new(
-            batchIdResult.Value,
+            default,
             instance.InstanceId,
             plan.PlanHash!,
-            RuleActionBatch.ComputeInstanceVersion(instance),
+            expectedInstanceVersion,
             context.Causality,
             signal.EventId,
             causalDepth,
-            idempotencyKey,
+            string.Empty,
             budget.MaxCommands,
-            Array.AsReadOnly(commands.ToArray()),
+            new TrustedReadOnlyList<ICommand>(commands),
             resourceIntents)
         {
-            CommandSources = Array.AsReadOnly(sources.ToArray()),
+            CommandSources = new TrustedReadOnlyList<RuleActionCommandSource>(sources),
             Budget = batchBudget,
             BatchOrdinal = batchOrdinal,
         };
-        batch = batch with { BatchHash = RuleActionBatch.ComputeBatchHash(batch) };
+        batch.MarkBatchIdPending(instance.InstanceId, unchecked((ulong)instance.ActivationCount));
+        batch.MarkIdempotencyKeyPending(instance.ActivationCount);
+        batch.MarkBatchHashPending();
         errorCode = ErrorCode.None;
         diagnostic = null;
         return batch;
@@ -2630,11 +2920,13 @@ public sealed class RuleEvaluator : IRuleEvaluator
             ErrorCode.None);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static bool IsValidObjectRef(ObjectRef reference)
         => !reference.World.IsEmpty &&
             !string.IsNullOrWhiteSpace(reference.Kind.Value) &&
             !reference.Id.IsEmpty;
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static bool IsDefinedComparisonOperator(ComparisonOperator value)
     {
         return value is ComparisonOperator.Equal
@@ -2671,17 +2963,193 @@ public sealed class RuleEvaluator : IRuleEvaluator
     private static string AppendDetail(string message, string? detail)
         => string.IsNullOrWhiteSpace(detail) ? message : message + " " + detail;
 
-    private sealed class InstructionCounter
+    private readonly record struct SubscriptionKeyCacheKey(StableId OwnerInstanceId, ulong Ordinal);
+
+    private sealed record PlanMetadataCacheEntry(CompiledRulePlan Plan, RulePlanMetadata Metadata);
+
+    private sealed class FieldValidationCache
+    {
+        public FieldValidationCache(TriggerPayloadFieldDefinition definition)
+        {
+            Definition = definition;
+        }
+
+        public TriggerPayloadFieldDefinition Definition { get; }
+    }
+
+    private readonly struct PlannedActionData
+    {
+        public PlannedActionData(
+            int actionOrdinal,
+            ActionKindId kind,
+            ObjectRef target,
+            ICommand[] commands)
+        {
+            ActionOrdinal = actionOrdinal;
+            Kind = kind;
+            Target = target;
+            Commands = commands;
+        }
+
+        public int ActionOrdinal { get; }
+
+        public ActionKindId Kind { get; }
+
+        public ObjectRef Target { get; }
+
+        public ICommand[] Commands { get; }
+    }
+
+    private readonly struct TriggerKeyInfo
+    {
+        public bool IsSuccess { get; init; }
+
+        public ulong Ordinal { get; init; }
+
+        public GsrError Error { get; init; }
+    }
+
+    private sealed class RulePlanMetadata
+    {
+        private readonly TriggerKeyInfo[] _triggerKeys;
+        private BudgetCacheEntry? _lastBudget;
+
+        public RulePlanMetadata(RuleDefinition definition)
+        {
+            IReadOnlyList<TriggerPlan>? triggers = definition.Triggers;
+            if (triggers is null || triggers.Count == 0)
+            {
+                _triggerKeys = Array.Empty<TriggerKeyInfo>();
+                return;
+            }
+
+            _triggerKeys = new TriggerKeyInfo[triggers.Count];
+            for (int ordinal = 0; ordinal < triggers.Count; ordinal++)
+            {
+                TriggerPlan? trigger = triggers[ordinal];
+                if (trigger is null)
+                {
+                    continue;
+                }
+
+                Result<string> stableKey =
+                    RuleOwnedResourceKeys.CreateStableTriggerSubscriptionKey(ordinal, trigger);
+                if (!stableKey.IsSuccess)
+                {
+                    _triggerKeys[ordinal] = new TriggerKeyInfo
+                    {
+                        IsSuccess = false,
+                        Error = stableKey.Error,
+                    };
+                    continue;
+                }
+
+                _triggerKeys[ordinal] = new TriggerKeyInfo
+                {
+                    IsSuccess = true,
+                    Ordinal = RuleOwnedResourceKeys.ComputeSubscriptionOrdinal(stableKey.Value),
+                };
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public TriggerKeyInfo GetTriggerKeyInfo(int ordinal) => _triggerKeys[ordinal];
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public RuleActionBatchBudget GetBatchBudget(
+            RuleExecutionBudget budget,
+            int instructionUsed,
+            int targetCount,
+            int actionCount,
+            int commandCount,
+            int resourceIntentCount,
+            int causalDepth)
+        {
+            BudgetCacheEntry? cached = Volatile.Read(ref _lastBudget);
+            if (cached is not null &&
+                cached.InstructionUsed == instructionUsed &&
+                cached.TargetCount == targetCount &&
+                cached.ActionCount == actionCount &&
+                cached.CommandCount == commandCount &&
+                cached.ResourceIntentCount == resourceIntentCount &&
+                cached.CausalDepth == causalDepth)
+            {
+                return cached.Budget;
+            }
+
+            RuleActionBatchBudget created = new(
+                budget.MaxInstructions,
+                budget.MaxTargets,
+                budget.MaxCommands,
+                budget.MaxEvents,
+                budget.MaxCausalDepth,
+                budget.MaxActivationsPerWindow,
+                instructionUsed,
+                targetCount,
+                actionCount,
+                commandCount,
+                resourceIntentCount,
+                causalDepth);
+            Volatile.Write(ref _lastBudget, new BudgetCacheEntry(
+                instructionUsed,
+                targetCount,
+                actionCount,
+                commandCount,
+                resourceIntentCount,
+                causalDepth,
+                created));
+            return created;
+        }
+    }
+
+    private sealed class BudgetCacheEntry
+    {
+        public BudgetCacheEntry(
+            int instructionUsed,
+            int targetCount,
+            int actionCount,
+            int commandCount,
+            int resourceIntentCount,
+            int causalDepth,
+            RuleActionBatchBudget budget)
+        {
+            InstructionUsed = instructionUsed;
+            TargetCount = targetCount;
+            ActionCount = actionCount;
+            CommandCount = commandCount;
+            ResourceIntentCount = resourceIntentCount;
+            CausalDepth = causalDepth;
+            Budget = budget;
+        }
+
+        public int InstructionUsed { get; }
+
+        public int TargetCount { get; }
+
+        public int ActionCount { get; }
+
+        public int CommandCount { get; }
+
+        public int ResourceIntentCount { get; }
+
+        public int CausalDepth { get; }
+
+        public RuleActionBatchBudget Budget { get; }
+    }
+
+    private struct InstructionCounter
     {
         public InstructionCounter(int cap)
         {
             Cap = cap;
+            Used = 0;
         }
 
         public int Cap { get; }
 
         public int Used { get; private set; }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public bool TryConsume()
         {
             if (Used >= Cap)
@@ -2694,15 +3162,161 @@ public sealed class RuleEvaluator : IRuleEvaluator
         }
     }
 
-    private sealed record ConditionResult(
+    private struct EvalValue
+    {
+        public RuleValueType Type;
+        public bool Boolean;
+        public long Int64;
+        public Fixed64 Fixed64;
+        public ObjectRef ObjectRef;
+        public string? StringValue;
+        public string? EnumNamespace;
+        public string? EnumValue;
+        public Fixed64 VectorX;
+        public Fixed64 VectorY;
+        public Fixed64 VectorZ;
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public static EvalValue FromBoolean(bool value)
+            => new() { Type = RuleValueType.Boolean, Boolean = value };
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public static EvalValue FromInt64(long value)
+            => new() { Type = RuleValueType.Int64, Int64 = value };
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public static EvalValue FromFixed64(Fixed64 value)
+            => new() { Type = RuleValueType.Fixed64, Fixed64 = value };
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public static EvalValue FromStringId(string value)
+            => new() { Type = RuleValueType.StringId, StringValue = value };
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public static EvalValue FromObjectRef(ObjectRef value)
+            => new() { Type = RuleValueType.ObjectRef, ObjectRef = value };
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public static EvalValue FromEnumId(string enumNamespace, string value)
+            => new()
+            {
+                Type = RuleValueType.EnumId,
+                EnumNamespace = enumNamespace,
+                EnumValue = value,
+            };
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public static EvalValue FromRuleValue(RuleValue value)
+        {
+            return value switch
+            {
+                BooleanRuleValue booleanValue => FromBoolean(booleanValue.Value),
+                Int64RuleValue int64Value => FromInt64(int64Value.Value),
+                Fixed64RuleValue fixed64Value => FromFixed64(fixed64Value.Value),
+                StringIdRuleValue stringValue => FromStringId(stringValue.Value),
+                ObjectRefRuleValue objectValue => FromObjectRef(objectValue.Value),
+                EnumIdRuleValue enumValue => FromEnumId(enumValue.EnumNamespace, enumValue.Value),
+                Vector3FixedRuleValue vectorValue => new EvalValue
+                {
+                    Type = RuleValueType.Vector3Fixed,
+                    VectorX = vectorValue.X,
+                    VectorY = vectorValue.Y,
+                    VectorZ = vectorValue.Z,
+                },
+                _ => new EvalValue { Type = value.Type },
+            };
+        }
+    }
+
+    private readonly record struct PointerSegment(byte Kind, int Index);
+
+    private ref struct ConditionPath
+    {
+        private readonly string _root;
+        private readonly Span<PointerSegment> _segments;
+        private int _length;
+
+        public ConditionPath(string root, Span<PointerSegment> segments)
+        {
+            _root = root;
+            _segments = segments;
+            _length = 0;
+        }
+
+        public readonly string Pointer
+        {
+            get
+            {
+                if (_length == 0)
+                {
+                    return _root;
+                }
+
+                System.Text.StringBuilder builder = new(_root);
+                int segmentCount = _length < _segments.Length ? _length : _segments.Length;
+                for (int index = 0; index < segmentCount; index++)
+                {
+                    PointerSegment segment = _segments[index];
+                    switch (segment.Kind)
+                    {
+                        case 1:
+                            builder.Append("/left");
+                            break;
+                        case 2:
+                            builder.Append("/right");
+                            break;
+                        default:
+                            builder.Append("/children/");
+                            builder.Append(segment.Index.ToString(CultureInfo.InvariantCulture));
+                            break;
+                    }
+                }
+
+                return builder.ToString();
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public void PushLeft() => Push(new PointerSegment(1, 0));
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public void PushRight() => Push(new PointerSegment(2, 0));
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public void PushChild(int index) => Push(new PointerSegment(3, index));
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public void Pop()
+        {
+            if (_length > 0)
+            {
+                _length--;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private void Push(PointerSegment segment)
+        {
+            if (_length < _segments.Length)
+            {
+                _segments[_length] = segment;
+            }
+
+            _length++;
+        }
+    }
+
+    private readonly record struct ConditionResult(
         bool Success,
-        RuleValue? Value,
+        EvalValue Value,
         RuleDiagnostic? Diagnostic,
         ErrorCode ErrorCode)
     {
-        public static ConditionResult FromValue(RuleValue value)
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public static ConditionResult FromValue(EvalValue value)
             => new(true, value, null, ErrorCode.None);
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static ConditionResult Failure(
             ErrorCode errorCode,
             string diagnosticCode,
@@ -2710,12 +3324,13 @@ public sealed class RuleEvaluator : IRuleEvaluator
             string pointer)
             => new(
                 false,
-                null,
+                default,
                 new RuleDiagnostic(diagnosticCode, message, pointer, true),
                 NormalizeErrorCode(errorCode));
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static ConditionResult FromResolutionFailure(ObjectRefResolution resolution)
-            => new(false, null, resolution.Diagnostic, resolution.ErrorCode);
+            => new(false, default, resolution.Diagnostic, resolution.ErrorCode);
     }
 
     private readonly record struct ObjectRefResolution(
@@ -2725,9 +3340,11 @@ public sealed class RuleEvaluator : IRuleEvaluator
     {
         public bool IsSuccess => Diagnostic is null && ErrorCode == ErrorCode.None;
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static ObjectRefResolution Success(ObjectRef value)
             => new(value, null, ErrorCode.None);
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static ObjectRefResolution Failure(
             ErrorCode errorCode,
             string diagnosticCode,

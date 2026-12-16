@@ -6,21 +6,21 @@
 | RuntimeVersion | gsr-benchmarks-1.0.0 |
 | ContentSetHash | sha256:3adc8ea17f56a23a0301b7109a230ce6a8f8842903bd7210f1caa6a132ebed19 |
 | DeterminismProfile | gsr.local-deterministic.v1 |
-| TimestampUtc (diagnostic) | 2026-12-16T00:45:43.9025738+00:00 |
-| CommandLine | F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --aggregate benchmarks/reports/p0-core.json,benchmarks/reports/p0-rules.json,benchmarks/reports/p0-persistence.json,benchmarks/reports/p0-endtoend.json --output benchmarks/reports/p0-summary.json |
-| ExitCode | 1 |
+| TimestampUtc (diagnostic) | 2026-12-16T11:39:29.3823920+00:00 |
+| CommandLine | F:\App\project\CSharp\simulation-perf-001\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --aggregate benchmarks/reports/p0-core.json,benchmarks/reports/p0-rules.json,benchmarks/reports/p0-persistence.json,benchmarks/reports/p0-endtoend.json --output benchmarks/reports/p0-summary.json |
+| ExitCode | 0 |
 | Machine | OS=Microsoft Windows 10.0.18363; Arch=X64/X64; CPU=28 (Intel64 Family 6 Model 183 Stepping 1, GenuineIntel); Runtime=.NET 10.0.16; GC=Workstation; AvailableMemoryBytes=34112933888 |
 
 ## Scenario Summary
 
 | Benchmark | Profile | Seed | DatasetHash | P50 ms | P95 ms | P99 ms | Max ms | Budget | Baseline P50/P95 delta % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| BENCH-ENTITY-001 | p0 | 0x0000000000005eed | sha256:81491edb8bafd3b09287b807e2642be65d37c023b022d81fd0cd714e0c4cf1b3 | 16.637 | 50.869 | 51.004 | 51.004 | FAIL | +18.5 / 0.0 REGRESSION>10% |
-| BENCH-EVENT-001 | p0 | 0x0000000000005eed | sha256:3f69cf430128338de8d5a65ac2dce7b3599acd704e4f5c7650183ecba0d140f9 | 1.096 | 4.919 | 8.058 | 8.058 | PASS | 0.0 / +172.8 REGRESSION>10% |
-| BENCH-TIMER-001 | p0 | 0x0000000000005eed | sha256:e9c38adccfa57c97f775371e9e12342eb46c6567f908775af0365de226e10a52 | 0.455 | 0.622 | 0.665 | 0.665 | PASS | +5.2 / +7.7 |
-| BENCH-REL-001 | p0 | 0x0000000000005eed | sha256:d47a626409b8ba198b8bda1ec43c04ff366047a972ab222843519d023b41454a | 4.626 | 7.614 | 7.916 | 7.916 | PASS | +1.7 / +42.6 REGRESSION>10% |
-| BENCH-RULE-001 | p0 | 0x0000000000005eed | sha256:87b7380096fd83cf418c6b3ef5e895af056558e6659c9d87e839cfeea3d4cdf7 | 11.85 | 23.129 | 23.129 | 23.129 | FAIL | -0.2 / +0.2 |
-| BENCH-ATTR-001 | p0 | 0x0000000000005eed | sha256:9121315387ddc576a759ca1eae61c63d10ee878d3688f07a556fddc6baed6a79 | 3.226 | 6.812 | 6.812 | 6.812 | PASS | -5.7 / -1.5 |
+| BENCH-ENTITY-001 | p0 | 0x0000000000005eed | sha256:81491edb8bafd3b09287b807e2642be65d37c023b022d81fd0cd714e0c4cf1b3 | 3.617 | 5.722 | 6.041 | 6.041 | PASS | -74.2 / -88.8 |
+| BENCH-EVENT-001 | p0 | 0x0000000000005eed | sha256:3f69cf430128338de8d5a65ac2dce7b3599acd704e4f5c7650183ecba0d140f9 | 2.147 | 3.162 | 13.838 | 13.838 | PASS | +95.8 / +75.4 REGRESSION>10% |
+| BENCH-TIMER-001 | p0 | 0x0000000000005eed | sha256:e9c38adccfa57c97f775371e9e12342eb46c6567f908775af0365de226e10a52 | 0.893 | 1.119 | 8.813 | 8.813 | PASS | +106.7 / +93.7 REGRESSION>10% |
+| BENCH-REL-001 | p0 | 0x0000000000005eed | sha256:d47a626409b8ba198b8bda1ec43c04ff366047a972ab222843519d023b41454a | 9.416 | 11.686 | 17.669 | 17.669 | PASS | +107.0 / +118.9 REGRESSION>10% |
+| BENCH-RULE-001 | p0 | 0x0000000000005eed | sha256:87b7380096fd83cf418c6b3ef5e895af056558e6659c9d87e839cfeea3d4cdf7 | 1.764 | 1.865 | 1.865 | 1.865 | PASS | -85.1 / -91.9 |
+| BENCH-ATTR-001 | p0 | 0x0000000000005eed | sha256:9121315387ddc576a759ca1eae61c63d10ee878d3688f07a556fddc6baed6a79 | 2.665 | 7.999 | 7.999 | 7.999 | PASS | -22.1 / +15.6 REGRESSION>10% |
 | BENCH-PERSIST-001 | p0 | 0x0000000000005eed | sha256:69b4e5d7d44e4d7ae5c1dfa68ece79b02501d8f465f6a4397ce49810bfde9188 | 12.013 | 13.068 | 13.068 | 13.068 | PASS | -1.5 / -0.9 |
 | BENCH-FIELD-001 | p0 | 0x0000000000005eed | sha256:1731b536156e7e3e67d6b5c1b5eceda56c169616a739e58b1e22e32a5fbc068c | 0.052 | 0.062 | 0.062 | 0.062 | PASS | -9.3 / -17.4 |
 | BENCH-E2E-001 | p0 | 0x0000000000005eed | sha256:14d02d54368c7f6df9d727f27ef3ccf022b1dc8fe9c9ce25a82f432067d016eb | 2.771 | 3.568 | 3.568 | 3.568 | PASS | -5.9 / -1.2 |
@@ -28,14 +28,14 @@
 ## BENCH-ENTITY-001 (SoaEntityStore multi-component query, structural command buffer and batch update)
 
 - Status: COMPLETED; Profile: p0; Warmup/Measure: 3/30; Ticks: 30
-- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --profile p0 --output benchmarks/reports/p0-core.json --baseline benchmarks/reports/baseline-p0-core.json`
+- Reproduce: `F:\App\project\CSharp\simulation-perf-001\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --profile p0 --output benchmarks/reports/p0-core.json --baseline benchmarks/reports/baseline-p0-core.json`
 - DatasetHash: sha256:81491edb8bafd3b09287b807e2642be65d37c023b022d81fd0cd714e0c4cf1b3
-- Budget: FAIL - P0 60Hz budget requires P95 < 16.7 ms; measured P95=50.869 ms, P99=51.004 ms.
+- Budget: PASS - P0 60Hz budget requires P95 < 16.7 ms; measured P95=5.722 ms, P99=6.041 ms.
 - Bottleneck: Query sorts all alive matches by StableId and scans entity slots linearly; per-entity Set/Read takes a write/read lock.
 - Optimization suggestions: Optimize Query with component-index intersection and pre-sorted dense storage; Batch component updates in contiguous dense-arrays instead of per-entity lock acquisition
-- Baseline comparison: P50 +18.5%, P95 0.0%, P99 -1.2%; >10% threshold exceeded=true; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p0-core.json
-- Latency: P50=16.637 ms, P95=50.869 ms, P99=51.004 ms, max=51.004 ms, samples=30
-- GC: gen0=40, gen1=22, gen2=22, allocatedBytes=680882848, bytes/op=22696094.933, bytes/tick=22696094.933, pauseDeltaMs=12.814, slopeBytes/tick=49210.013, retainedDeltaBytes=16721080
+- Baseline comparison: P50 -74.2%, P95 -88.8%, P99 -88.3%; >10% threshold exceeded=false; baseline=F:\App\project\CSharp\simulation-perf-001\benchmarks\reports\baseline-p0-core.json
+- Latency: P50=3.617 ms, P95=5.722 ms, P99=6.041 ms, max=6.041 ms, samples=30
+- GC: gen0=3, gen1=3, gen2=3, allocatedBytes=58972648, bytes/op=1965754.933, bytes/tick=1965754.933, pauseDeltaMs=0.806, slopeBytes/tick=214053.174, retainedDeltaBytes=11459040
 
 ### Metrics
 
@@ -110,9 +110,9 @@
 
 | Stage | Count | P50 ms | P95 ms | P99 ms | Max ms | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| query | 60 | 12.657 | 45.041 | 45.234 | 45.234 | two real IEntityStore.Query calls per tick |
-| batch_update | 1275000 | 2.203 | 7.123 | 7.259 | 7.259 | Set/Read on active entities |
-| structural | 5760 | 0.088 | 0.138 | 0.453 | 0.453 | EntityCommandBuffer create/set/destroy + ApplyStructuralChanges |
+| query | 60 | 1.589 | 1.904 | 2.03 | 2.03 | two real IEntityStore.Query calls per tick |
+| batch_update | 1275000 | 1.797 | 4.009 | 4.333 | 4.333 | Set/Read on active entities |
+| structural | 5760 | 0.11 | 0.135 | 0.145 | 0.145 | EntityCommandBuffer create/set/destroy + ApplyStructuralChanges |
 
 ### Notes
 
@@ -127,14 +127,14 @@
 ## BENCH-EVENT-001 (BoundedEventQueue enqueue/routing/causal rounds/DequeueBatch/hard backpressure)
 
 - Status: COMPLETED; Profile: p0; Warmup/Measure: 3/30; Ticks: 30
-- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --profile p0 --output benchmarks/reports/p0-core.json --baseline benchmarks/reports/baseline-p0-core.json`
+- Reproduce: `F:\App\project\CSharp\simulation-perf-001\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --profile p0 --output benchmarks/reports/p0-core.json --baseline benchmarks/reports/baseline-p0-core.json`
 - DatasetHash: sha256:3f69cf430128338de8d5a65ac2dce7b3599acd704e4f5c7650183ecba0d140f9
-- Budget: PASS - P0 60Hz budget requires P95 < 16.7 ms; measured P95=4.919 ms, P99=8.057 ms.
+- Budget: PASS - P0 60Hz budget requires P95 < 16.7 ms; measured P95=3.162 ms, P99=13.838 ms.
 - Bottleneck: BoundedEventQueue uses a SortedSet ordered by the full deterministic key, so enqueue/dequeue is O(log n) with comparer tuple cost.
 - Optimization suggestions: Use bucketed per-tick/per-round queues to reduce SortedSet comparisons; Batch envelope creation and avoid per-event payload array allocation in the hot path
-- Baseline comparison: P50 0.0%, P95 +172.8%, P99 -0.6%; >10% threshold exceeded=true; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p0-core.json
-- Latency: P50=1.096 ms, P95=4.919 ms, P99=8.058 ms, max=8.058 ms, samples=30
-- GC: gen0=1, gen1=1, gen2=0, allocatedBytes=21691312, bytes/op=723043.733, bytes/tick=723043.733, pauseDeltaMs=3.672, slopeBytes/tick=11629.088, retainedDeltaBytes=4780912
+- Baseline comparison: P50 +95.8%, P95 +75.4%, P99 +70.7%; >10% threshold exceeded=true; baseline=F:\App\project\CSharp\simulation-perf-001\benchmarks\reports\baseline-p0-core.json
+- Latency: P50=2.147 ms, P95=3.162 ms, P99=13.838 ms, max=13.838 ms, samples=30
+- GC: gen0=3, gen1=2, gen2=1, allocatedBytes=21690592, bytes/op=723019.733, bytes/tick=723019.733, pauseDeltaMs=1.304, slopeBytes/tick=-661532.503, retainedDeltaBytes=-52876312
 
 ### Metrics
 
@@ -151,7 +151,7 @@
   "eventDequeued": 30000,
   "eventBackpressureRejections": 30,
   "causalRounds": 8,
-  "eventsPerSecond": 685173.9770923501,
+  "eventsPerSecond": 388370.1270876513,
   "queueBacklog": 0,
   "queueBacklogPeak": 1000,
   "timerCount": 0,
@@ -209,9 +209,9 @@
 
 | Stage | Count | P50 ms | P95 ms | P99 ms | Max ms | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| enqueue_route | 30000 | 0.851 | 4.665 | 7.798 | 7.798 | ReserveCapacity + Publish through EventSchemaRegistry metadata |
+| enqueue_route | 30000 | 1.672 | 2.696 | 13.351 | 13.351 | ReserveCapacity + Publish through EventSchemaRegistry metadata |
 | backpressure_probe | 30 | 0 | 0 | 0 | 0 | over-capacity reservation rejected with QueueCapacityExceeded |
-| dequeue_causal_rounds | 30000 | 0.242 | 0.255 | 0.259 | 0.259 | DequeueBatch drained across 8 causal rounds |
+| dequeue_causal_rounds | 30000 | 0.473 | 0.49 | 0.491 | 0.491 | DequeueBatch drained across 8 causal rounds |
 
 ### Notes
 
@@ -226,14 +226,14 @@
 ## BENCH-TIMER-001 (TimerService mixed short/far timers, same-bucket expiry, CatchUp/Coalesce/Skip)
 
 - Status: COMPLETED; Profile: p0; Warmup/Measure: 3/30; Ticks: 30
-- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --profile p0 --output benchmarks/reports/p0-core.json --baseline benchmarks/reports/baseline-p0-core.json`
+- Reproduce: `F:\App\project\CSharp\simulation-perf-001\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --profile p0 --output benchmarks/reports/p0-core.json --baseline benchmarks/reports/baseline-p0-core.json`
 - DatasetHash: sha256:e9c38adccfa57c97f775371e9e12342eb46c6567f908775af0365de226e10a52
-- Budget: PASS - P0 60Hz budget requires P95 < 16.7 ms; measured P95=0.622 ms, P99=0.665 ms.
+- Budget: PASS - P0 60Hz budget requires P95 < 16.7 ms; measured P95=1.119 ms, P99=8.813 ms.
 - Bottleneck: TimerQueue keeps one SortedSet per domain ordered by (Due, Sequence, TimerId); CatchUp can emit multiple overdue occurrences per timer.
 - Optimization suggestions: Replace the single SortedSet with timing-wheel buckets for large pending sets; Avoid copying payload memory per timer when payloads are empty
-- Baseline comparison: P50 +5.2%, P95 +7.7%, P99 +13.6%; >10% threshold exceeded=false; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p0-core.json
-- Latency: P50=0.455 ms, P95=0.622 ms, P99=0.665 ms, max=0.665 ms, samples=30
-- GC: gen0=0, gen1=0, gen2=0, allocatedBytes=13002808, bytes/op=433426.933, bytes/tick=433426.933, pauseDeltaMs=0, slopeBytes/tick=435708.001, retainedDeltaBytes=13033520
+- Baseline comparison: P50 +106.7%, P95 +93.7%, P99 +1404.2%; >10% threshold exceeded=true; baseline=F:\App\project\CSharp\simulation-perf-001\benchmarks\reports\baseline-p0-core.json
+- Latency: P50=0.893 ms, P95=1.119 ms, P99=8.813 ms, max=8.813 ms, samples=30
+- GC: gen0=1, gen1=1, gen2=1, allocatedBytes=13002064, bytes/op=433402.133, bytes/tick=433402.133, pauseDeltaMs=7.449, slopeBytes/tick=97940.004, retainedDeltaBytes=-1569352
 
 ### Metrics
 
@@ -308,8 +308,8 @@
 
 | Stage | Count | P50 ms | P95 ms | P99 ms | Max ms | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| schedule | 15000 | 0.306 | 0.477 | 0.503 | 0.503 | short/far one-shot scheduling per tick; fixed repeating timers scheduled in setup |
-| pop_due | 8820 | 0.149 | 0.162 | 0.163 | 0.163 | same-bucket short expiry plus fixed CatchUp/Coalesce/Skip timers |
+| schedule | 15000 | 0.614 | 0.847 | 8.512 | 8.512 | short/far one-shot scheduling per tick; fixed repeating timers scheduled in setup |
+| pop_due | 8820 | 0.279 | 0.305 | 0.305 | 0.305 | same-bucket short expiry plus fixed CatchUp/Coalesce/Skip timers |
 
 ### Notes
 
@@ -325,14 +325,14 @@
 ## BENCH-REL-001 (RelationService edge scale, degree distribution, add/remove and dual-index consistency)
 
 - Status: COMPLETED; Profile: p0; Warmup/Measure: 3/30; Ticks: 30
-- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --profile p0 --output benchmarks/reports/p0-core.json --baseline benchmarks/reports/baseline-p0-core.json`
+- Reproduce: `F:\App\project\CSharp\simulation-perf-001\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --profile p0 --output benchmarks/reports/p0-core.json --baseline benchmarks/reports/baseline-p0-core.json`
 - DatasetHash: sha256:d47a626409b8ba198b8bda1ec43c04ff366047a972ab222843519d023b41454a
-- Budget: PASS - P0 60Hz budget requires P95 < 16.7 ms; measured P95=7.614 ms, P99=7.916 ms.
+- Budget: PASS - P0 60Hz budget requires P95 < 16.7 ms; measured P95=11.686 ms, P99=17.669 ms.
 - Bottleneck: Every relation Add/Remove recomputes an idempotency fingerprint and updates both adjacency indexes under one lock.
 - Optimization suggestions: Reduce fingerprint hashing allocations on repeated Add shapes; Use dense numeric adjacency buckets instead of sorted per-endpoint edge-id lists
-- Baseline comparison: P50 +1.7%, P95 +42.6%, P99 +10.5%; >10% threshold exceeded=true; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p0-core.json
-- Latency: P50=4.626 ms, P95=7.614 ms, P99=7.916 ms, max=7.916 ms, samples=30
-- GC: gen0=4, gen1=2, gen2=1, allocatedBytes=61615104, bytes/op=2053836.8, bytes/tick=2053836.8, pauseDeltaMs=4.962, slopeBytes/tick=-205.259, retainedDeltaBytes=9879136
+- Baseline comparison: P50 +107.0%, P95 +118.9%, P99 +146.6%; >10% threshold exceeded=true; baseline=F:\App\project\CSharp\simulation-perf-001\benchmarks\reports\baseline-p0-core.json
+- Latency: P50=9.416 ms, P95=11.686 ms, P99=17.669 ms, max=17.669 ms, samples=30
+- GC: gen0=4, gen1=1, gen2=0, allocatedBytes=61612360, bytes/op=2053745.333, bytes/tick=2053745.333, pauseDeltaMs=12.527, slopeBytes/tick=73226.111, retainedDeltaBytes=-3087976
 
 ### Metrics
 
@@ -407,9 +407,9 @@
 
 | Stage | Count | P50 ms | P95 ms | P99 ms | Max ms | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| add_remove | 15000 | 1.353 | 1.38 | 2.49 | 2.49 | RelationService.Add/Remove with idempotency and unique-key indexes |
-| outgoing_incoming_query | 1920 | 3.284 | 5.426 | 6.26 | 6.26 | bidirectional adjacency index queries |
-| index_consistency | 1 | 97.395 | 97.395 | 97.395 | 97.395 | ValidateIndexConsistency after measurement |
+| add_remove | 15000 | 2.591 | 3.456 | 3.66 | 3.66 | RelationService.Add/Remove with idempotency and unique-key indexes |
+| outgoing_incoming_query | 1920 | 6.474 | 8.394 | 14.213 | 14.213 | bidirectional adjacency index queries |
+| index_consistency | 1 | 148.73 | 148.73 | 148.73 | 148.73 | ValidateIndexConsistency after measurement |
 
 ### Notes
 
@@ -424,15 +424,15 @@
 
 ## BENCH-RULE-001 (RuleCompiler/RuleEvaluator/TriggerIndex/ActionPlanner/ActionBatch/RuleInstanceStore with fan-out, hit/miss and budget rollback)
 
-- Status: COMPLETED; Profile: p0; Warmup/Measure: 2/15; Ticks: 15
-- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Rules\bin\Release\net10.0\Gsr.Benchmarks.Rules.dll --profile p0 --output benchmarks/reports/p0-rules.json --baseline benchmarks/reports/baseline-p0-rules.json`
+- Status: COMPLETED; Profile: p0; Warmup/Measure: 30/15; Ticks: 15
+- Reproduce: `F:\App\project\CSharp\simulation-perf-001\benchmarks\Gsr.Benchmarks.Rules\bin\Release\net10.0\Gsr.Benchmarks.Rules.dll --profile p0 --output benchmarks/reports/p0-rules.json --markdown-output benchmarks/reports/p0-rules.md --baseline benchmarks/reports/baseline-p0-rules.json`
 - DatasetHash: sha256:87b7380096fd83cf418c6b3ef5e895af056558e6659c9d87e839cfeea3d4cdf7
-- Budget: FAIL - P0 60Hz budget requires P95 < 16.7 ms; measured P95=23.129 ms, P99=23.129 ms.
+- Budget: PASS - P0 60Hz budget requires P95 < 16.7 ms; measured P95=1.865 ms, P99=1.865 ms.
 - Bottleneck: Hot trigger buckets wake thousands of rule instances per signal; RuleEvaluator re-reads instance state, resolves targets, plans actions and commits per hot instance.
 - Optimization suggestions: Cache compiled condition evaluation metadata per plan; Batch instance-store compare-and-update and avoid per-evaluation RuleActionBatch allocations; Partition hot trigger buckets by scope to bound fan-out
-- Baseline comparison: P50 -0.2%, P95 +0.2%, P99 +0.2%; >10% threshold exceeded=false; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p0-rules.json
-- Latency: P50=11.85 ms, P95=23.129 ms, P99=23.129 ms, max=23.129 ms, samples=15
-- GC: gen0=6, gen1=1, gen2=0, allocatedBytes=106893104, bytes/op=7126206.933, bytes/tick=7126206.933, pauseDeltaMs=4.226, slopeBytes/tick=143180.857, retainedDeltaBytes=4679472
+- Baseline comparison: P50 -85.1%, P95 -91.9%, P99 -91.9%; >10% threshold exceeded=false; baseline=F:\App\project\CSharp\simulation-perf-001\benchmarks\reports\baseline-p0-rules.json
+- Latency: P50=1.764 ms, P95=1.865 ms, P99=1.865 ms, max=1.865 ms, samples=15
+- GC: gen0=0, gen1=0, gen2=0, allocatedBytes=16051096, bytes/op=1070073.067, bytes/tick=1070073.067, pauseDeltaMs=0, slopeBytes/tick=1072828.571, retainedDeltaBytes=16101800
 
 ### Metrics
 
@@ -462,10 +462,10 @@
   "ruleInstanceCount": 1000,
   "rulePlanCount": 32,
   "ruleWakeupCount": 10199,
-  "ruleConditionHit": 5500,
-  "ruleConditionMiss": 4699,
-  "ruleTargetCount": 5500,
-  "ruleCommandCount": 5500,
+  "ruleConditionHit": 5499,
+  "ruleConditionMiss": 4700,
+  "ruleTargetCount": 5499,
+  "ruleCommandCount": 5499,
   "ruleBudgetRejections": 15,
   "modifierCount": 0,
   "attributeDefinitionCount": 0,
@@ -482,8 +482,8 @@
   "fieldReadCount": 0,
   "fieldWriteCount": 0,
   "fieldSnapshotCount": 0,
-  "commandProposed": 5500,
-  "commandCommitted": 5500,
+  "commandProposed": 5499,
+  "commandCommitted": 5499,
   "commandRejected": 0,
   "commandConflict": 0,
   "worldCount": 0,
@@ -507,10 +507,10 @@
 
 | Stage | Count | P50 ms | P95 ms | P99 ms | Max ms | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| compile_setup | 32 | 23.895 | 23.895 | 23.895 | 23.895 | RuleCompiler compile of all bucket definitions; setup excluded from tick latency |
-| trigger_index_wakeup | 10199 | 0.338 | 0.409 | 0.409 | 0.409 | TriggerIndex.FindCandidates + RuleWakeupFactory per signal |
-| evaluate_condition_actions | 10199 | 11.51 | 22.724 | 22.724 | 22.724 | RuleEvaluator condition/target/ActionPlanner/ActionBatch commit |
-| budget_rollback_probe | 15 | 0.007 | 0.299 | 0.299 | 0.299 | RemainingInstructions=1 probe must fail with BudgetExceeded and zero commands |
+| compile_setup | 32 | 23.158 | 23.158 | 23.158 | 23.158 | RuleCompiler compile of all bucket definitions; setup excluded from tick latency |
+| trigger_index_wakeup | 10199 | 0.017 | 0.022 | 0.022 | 0.022 | TriggerIndex.FindCandidates + RuleWakeupFactory per signal |
+| evaluate_condition_actions | 10199 | 1.739 | 1.838 | 1.838 | 1.838 | RuleEvaluator condition/target/ActionPlanner/ActionBatch commit |
+| budget_rollback_probe | 15 | 0.006 | 0.01 | 0.01 | 0.01 | RemainingInstructions=1 probe must fail with BudgetExceeded and zero commands |
 
 ### Notes
 
@@ -526,15 +526,15 @@
 
 ## BENCH-ATTR-001 (AttributeCalculator/ModifierStore modifier scale, derived DAG depth/fan-out, Explain on/off)
 
-- Status: COMPLETED; Profile: p0; Warmup/Measure: 2/15; Ticks: 15
-- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Rules\bin\Release\net10.0\Gsr.Benchmarks.Rules.dll --profile p0 --output benchmarks/reports/p0-rules.json --baseline benchmarks/reports/baseline-p0-rules.json`
+- Status: COMPLETED; Profile: p0; Warmup/Measure: 30/15; Ticks: 15
+- Reproduce: `F:\App\project\CSharp\simulation-perf-001\benchmarks\Gsr.Benchmarks.Rules\bin\Release\net10.0\Gsr.Benchmarks.Rules.dll --profile p0 --output benchmarks/reports/p0-rules.json --markdown-output benchmarks/reports/p0-rules.md --baseline benchmarks/reports/baseline-p0-rules.json`
 - DatasetHash: sha256:9121315387ddc576a759ca1eae61c63d10ee878d3688f07a556fddc6baed6a79
-- Budget: PASS - P0 60Hz budget requires P95 < 16.7 ms; measured P95=6.811 ms, P99=6.811 ms.
+- Budget: PASS - P0 60Hz budget requires P95 < 16.7 ms; measured P95=7.998 ms, P99=7.998 ms.
 - Bottleneck: AttributeCalculator sorts modifier snapshots per key and Explain on allocates contribution/decision strings for every modifier and stage.
 - Optimization suggestions: Avoid LINQ/string allocation in explanation decisions outside diagnostics; Replace per-add dependency graph rebuild with cached dependents/index; Evaluate only dirty derived subgraphs instead of the full DAG order
-- Baseline comparison: P50 -5.7%, P95 -1.5%, P99 -1.5%; >10% threshold exceeded=false; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p0-rules.json
-- Latency: P50=3.226 ms, P95=6.812 ms, P99=6.812 ms, max=6.812 ms, samples=15
-- GC: gen0=1, gen1=1, gen2=1, allocatedBytes=23264056, bytes/op=1550937.067, bytes/tick=1550937.067, pauseDeltaMs=3.534, slopeBytes/tick=82803.6, retainedDeltaBytes=8294848
+- Baseline comparison: P50 -22.1%, P95 +15.6%, P99 +15.6%; >10% threshold exceeded=true; baseline=F:\App\project\CSharp\simulation-perf-001\benchmarks\reports\baseline-p0-rules.json
+- Latency: P50=2.665 ms, P95=7.999 ms, P99=7.999 ms, max=7.999 ms, samples=15
+- GC: gen0=1, gen1=1, gen2=0, allocatedBytes=22234856, bytes/op=1482323.733, bytes/tick=1482323.733, pauseDeltaMs=4.976, slopeBytes/tick=55060.314, retainedDeltaBytes=7456264
 
 ### Metrics
 
@@ -609,9 +609,9 @@
 
 | Stage | Count | P50 ms | P95 ms | P99 ms | Max ms | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| invalidate | 480 | 1.287 | 4.85 | 4.85 | 4.85 | ModifierStore Add/Remove invalidating root attribute and transitive dependents |
-| evaluate_no_explain | 1800 | 0.969 | 1.146 | 1.146 | 1.146 | AttributeCalculator.Calculate(includeExplanation=false) across derived DAG order |
-| evaluate_explain_on | 1800 | 0.964 | 1.072 | 1.072 | 1.072 | AttributeCalculator.Calculate(includeExplanation=true) across derived DAG order |
+| invalidate | 480 | 1.049 | 1.153 | 1.153 | 1.153 | ModifierStore Add/Remove invalidating root attribute and transitive dependents |
+| evaluate_no_explain | 1800 | 0.824 | 5.952 | 5.952 | 5.952 | AttributeCalculator.Calculate(includeExplanation=false) across derived DAG order |
+| evaluate_explain_on | 1800 | 0.79 | 0.899 | 0.899 | 0.899 | AttributeCalculator.Calculate(includeExplanation=true) across derived DAG order |
 
 ### Notes
 

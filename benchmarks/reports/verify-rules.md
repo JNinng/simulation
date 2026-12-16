@@ -6,8 +6,8 @@
 | RuntimeVersion | gsr-benchmarks-1.0.0 |
 | ContentSetHash | sha256:b720ce7b117b2f8ee48a02e2803c271262117ccc334bec92de65106da08042b7 |
 | DeterminismProfile | gsr.local-deterministic.v1 |
-| TimestampUtc (diagnostic) | 2026-12-16T00:41:18.1229899+00:00 |
-| CommandLine | F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Rules\bin\Release\net10.0\Gsr.Benchmarks.Rules.dll --verify --output benchmarks/reports/verify-rules.json |
+| TimestampUtc (diagnostic) | 2026-12-16T11:44:57.2388169+00:00 |
+| CommandLine | F:\App\project\CSharp\simulation-perf-001\benchmarks\Gsr.Benchmarks.Rules\bin\Release\net10.0\Gsr.Benchmarks.Rules.dll --profile p0 --warmup 30 --verify |
 | ExitCode | 0 |
 | Machine | OS=Microsoft Windows 10.0.18363; Arch=X64/X64; CPU=28 (Intel64 Family 6 Model 183 Stepping 1, GenuineIntel); Runtime=.NET 10.0.16; GC=Workstation; AvailableMemoryBytes=34112933888 |
 
@@ -20,7 +20,7 @@
 ## BENCH-VERIFY-RULES (Harness self-verification for rules)
 
 - Status: VERIFY_OK; Profile: p0; Warmup/Measure: 0/0; Ticks: 0
-- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Rules\bin\Release\net10.0\Gsr.Benchmarks.Rules.dll --verify --output benchmarks/reports/verify-rules.json`
+- Reproduce: `F:\App\project\CSharp\simulation-perf-001\benchmarks\Gsr.Benchmarks.Rules\bin\Release\net10.0\Gsr.Benchmarks.Rules.dll --profile p0 --warmup 30 --verify`
 - DatasetHash: sha256:fcb38041616b685e8f4b608a9b0d35552cd3681de9e4478ca355f6f319f06d78
 - Budget: NOT_RUN - verify mode performs harness self-checks only and does not measure performance.
 - Latency: P50=0 ms, P95=0 ms, P99=0 ms, max=0 ms, samples=0

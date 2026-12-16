@@ -33,18 +33,64 @@ public sealed class PersistenceContractSurfaceTests
         Assert.Equal(
             new[]
             {
+                "IMigrationStep",
                 "IRestoreIdentityDirectory",
+                "ISnapshotCodec",
                 "ISnapshotParticipant",
+                "ISnapshotStore",
+                "OpaqueRecord",
                 "RestoreIdentityDirectory",
                 "RestoreLocator",
+                "RestoreOptions",
                 "RestoreStoreId",
                 "SnapshotChunk",
                 "SnapshotChunkId",
                 "SnapshotContext",
                 "SnapshotContractValidator",
+                "SnapshotHeader",
+                "SnapshotManifest",
                 "SnapshotParticipantRegistry",
             },
             names);
+    }
+
+    [Fact]
+    public void ApiPersist002Types_AreExportedFromPersistenceAbstractionsAssembly()
+    {
+        Type[] apiPersist002Types =
+        [
+            typeof(SnapshotHeader),
+            typeof(SnapshotManifest),
+            typeof(ISnapshotStore),
+            typeof(ISnapshotCodec),
+            typeof(IMigrationStep),
+            typeof(RestoreOptions),
+            typeof(OpaqueRecord),
+        ];
+
+        Assert.All(apiPersist002Types, type =>
+        {
+            Assert.Equal(ContractsNamespace, type.Namespace);
+            Assert.Equal("Gsr.Persistence.Abstractions", type.Assembly.GetName().Name);
+        });
+    }
+
+    [Fact]
+    public void PersistenceJsonAssembly_DoesNotExportPersistenceContractsTypes()
+    {
+        string[] jsonExportedTypeNames = typeof(Gsr.Persistence.Json.SnapshotEnvelopeSerializer)
+            .Assembly
+            .GetExportedTypes()
+            .Select(type => type.FullName ?? type.Name)
+            .ToArray();
+
+        Assert.DoesNotContain(ContractsNamespace + ".SnapshotHeader", jsonExportedTypeNames);
+        Assert.DoesNotContain(ContractsNamespace + ".SnapshotManifest", jsonExportedTypeNames);
+        Assert.DoesNotContain(ContractsNamespace + ".ISnapshotStore", jsonExportedTypeNames);
+        Assert.DoesNotContain(ContractsNamespace + ".ISnapshotCodec", jsonExportedTypeNames);
+        Assert.DoesNotContain(ContractsNamespace + ".IMigrationStep", jsonExportedTypeNames);
+        Assert.DoesNotContain(ContractsNamespace + ".RestoreOptions", jsonExportedTypeNames);
+        Assert.DoesNotContain(ContractsNamespace + ".OpaqueRecord", jsonExportedTypeNames);
     }
 
     [Fact]

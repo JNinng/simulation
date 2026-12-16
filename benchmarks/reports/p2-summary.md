@@ -19,8 +19,8 @@
 | BENCH-EVENT-001 | p2 | 0x0000000000005eed | sha256:3783bfd63cca100420cdefc48a8cfa604c4aeb6e68e63542c2d0262455b5fb8a | 15.374 | 21.906 | 21.906 | 21.906 | PASS | +2.7 / +2.3 |
 | BENCH-TIMER-001 | p2 | 0x0000000000005eed | sha256:6e97e77c0bcec3077d33f55e9fd9f1929544fc39fa54115d1588d917fec163c6 | 9.204 | 16.02 | 16.02 | 16.02 | PASS | -11.0 / -14.2 |
 | BENCH-REL-001 | p2 | 0x0000000000005eed | sha256:481226c5e88264ae02a4b1246d50d457b10b71a0585d35aa5cb4b100fcb57e0d | 32.964 | 63.606 | 63.606 | 63.606 | PASS | +1.1 / +83.9 REGRESSION>10% |
-| BENCH-RULE-001 | p2 | 0x0000000000005eed | sha256:173d92c52c2c403b00cc5af9d45ebcb8850b335cb2e31db8dfd422903ff999a7 | 230.129 | 240.386 | 240.386 | 240.386 | FAIL | -79.4 / -79.4 |
-| BENCH-ATTR-001 | p2 | 0x0000000000005eed | sha256:2b74f818649b392d4af3352eb6484db98aa455f86d7a4e26b847585cde41878b | 2.864 | 4.654 | 4.654 | 4.654 | PASS | +9.3 / +27.4 REGRESSION>10% |
+| BENCH-RULE-001 | p2 | 0x0000000000005eed | sha256:173d92c52c2c403b00cc5af9d45ebcb8850b335cb2e31db8dfd422903ff999a7 | 181.186 | 210.99 | 210.99 | 210.99 | FAIL | -83.8 / -81.9 |
+| BENCH-ATTR-001 | p2 | 0x0000000000005eed | sha256:2b74f818649b392d4af3352eb6484db98aa455f86d7a4e26b847585cde41878b | 2.801 | 2.835 | 2.835 | 2.835 | PASS | +6.9 / -22.4 |
 | BENCH-PERSIST-001 | p2 | 0x0000000000005eed | sha256:0406aa33158d1f90d461ce1882aeff260eff09c2e3494ba409d65df3e100a8fd | 150.543 | 152.261 | 152.261 | 152.261 | PASS | baseline established |
 | BENCH-FIELD-001 | p2 | 0x0000000000005eed | sha256:d909085c72098d6b6070a7b01c86dae2a8b29ab8d3d27a3e84417aaf6c32b19a | 1.437 | 1.447 | 1.447 | 1.447 | PASS | baseline established |
 | BENCH-E2E-001 | p2 | 0x0000000000005eed | sha256:53bbc835a4faf0bb87aa030d1aaaddd93bf1de586dbda108f5a8f4b5fca947fa | 47.4 | 55.758 | 55.758 | 55.758 | PASS | -36.1 / -41.3 |
@@ -427,12 +427,12 @@
 - Status: COMPLETED; Profile: p2; Warmup/Measure: 30/3; Ticks: 3
 - Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Rules\bin\Release\net10.0\Gsr.Benchmarks.Rules.dll --profile p2 --output benchmarks/reports/p2-rules.json --markdown-output benchmarks/reports/p2-rules.md --baseline benchmarks/reports/baseline-p2-rules.json`
 - DatasetHash: sha256:173d92c52c2c403b00cc5af9d45ebcb8850b335cb2e31db8dfd422903ff999a7
-- Budget: FAIL - P2 5-10Hz budget requires P95 < 100.0 ms; measured P95=240.386 ms, P99=240.386 ms, max=240.386 ms.
+- Budget: FAIL - P2 5-10Hz budget requires P95 < 100.0 ms; measured P95=210.990 ms, P99=210.990 ms, max=210.990 ms.
 - Bottleneck: Hot trigger buckets wake thousands of rule instances per signal; every hot instance evaluates its condition and targets, plans actions and commits its commands through a fresh IntentBuffer and CommitCoordinator batch.
-- Optimization suggestions: Bound the CommitCoordinator idempotency retention so accepted command results stop accumulating in GC-heavy dictionaries; Commit rule actions once per signal instead of once per hot instance; Partition hot trigger buckets by scope to bound fan-out
-- Baseline comparison: P50 -79.4%, P95 -79.4%, P99 -79.4%; >10% threshold exceeded=false; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p2-rules.json
-- Latency: P50=230.129 ms, P95=240.386 ms, P99=240.386 ms, max=240.386 ms, samples=3
-- GC: gen0=34, gen1=17, gen2=0, allocatedBytes=591218960, bytes/op=197072986.667, bytes/tick=197072986.667, pauseDeltaMs=194.084, slopeBytes/tick=24448164, retainedDeltaBytes=83079608
+- Optimization suggestions: Commit rule actions once per signal instead of once per hot instance; Partition hot trigger buckets by scope to bound fan-out
+- Baseline comparison: P50 -83.8%, P95 -81.9%, P99 -81.9%; >10% threshold exceeded=false; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p2-rules.json
+- Latency: P50=181.186 ms, P95=210.99 ms, P99=210.99 ms, max=210.99 ms, samples=3
+- GC: gen0=35, gen1=12, gen2=1, allocatedBytes=591221912, bytes/op=197073970.667, bytes/tick=197073970.667, pauseDeltaMs=91.704, slopeBytes/tick=-6892564, retainedDeltaBytes=1523344
 
 ### Metrics
 
@@ -507,10 +507,10 @@
 
 | Stage | Count | P50 ms | P95 ms | P99 ms | Max ms | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| compile_setup | 128 | 24.911 | 24.911 | 24.911 | 24.911 | RuleCompiler compile of all bucket definitions; setup excluded from tick latency |
-| trigger_index_wakeup | 565713 | 12.991 | 16.573 | 16.573 | 16.573 | TriggerIndex.FindCandidates + RuleWakeupFactory per signal |
-| evaluate_condition_actions | 565713 | 213.527 | 238.503 | 238.503 | 238.503 | RuleEvaluator condition/target/ActionPlanner/ActionBatch commit |
-| budget_rollback_probe | 3 | 0.015 | 0.031 | 0.031 | 0.031 | RemainingInstructions=1 probe must fail with BudgetExceeded and zero commands |
+| compile_setup | 128 | 25.071 | 25.071 | 25.071 | 25.071 | RuleCompiler compile of all bucket definitions; setup excluded from tick latency |
+| trigger_index_wakeup | 565713 | 1.622 | 1.744 | 1.744 | 1.744 | TriggerIndex.FindCandidates + RuleWakeupFactory per signal |
+| evaluate_condition_actions | 565713 | 179.534 | 209.204 | 209.204 | 209.204 | RuleEvaluator condition/target/ActionPlanner/ActionBatch commit |
+| budget_rollback_probe | 3 | 0.021 | 0.023 | 0.023 | 0.023 | RemainingInstructions=1 probe must fail with BudgetExceeded and zero commands |
 
 ### Notes
 
@@ -529,12 +529,12 @@
 - Status: COMPLETED; Profile: p2; Warmup/Measure: 30/3; Ticks: 3
 - Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Rules\bin\Release\net10.0\Gsr.Benchmarks.Rules.dll --profile p2 --output benchmarks/reports/p2-rules.json --markdown-output benchmarks/reports/p2-rules.md --baseline benchmarks/reports/baseline-p2-rules.json`
 - DatasetHash: sha256:2b74f818649b392d4af3352eb6484db98aa455f86d7a4e26b847585cde41878b
-- Budget: PASS - P2 5-10Hz budget requires P95 < 100.0 ms; measured P95=4.654 ms, P99=4.654 ms, max=4.654 ms.
+- Budget: PASS - P2 5-10Hz budget requires P95 < 100.0 ms; measured P95=2.835 ms, P99=2.835 ms, max=2.835 ms.
 - Bottleneck: AttributeCalculator sorts modifier snapshots per key and Explain on allocates contribution/decision strings for every modifier and stage.
 - Optimization suggestions: Avoid LINQ/string allocation in explanation decisions outside diagnostics; Replace per-add dependency graph rebuild with cached dependents/index; Evaluate only dirty derived subgraphs instead of the full DAG order
-- Baseline comparison: P50 +9.3%, P95 +27.4%, P99 +27.4%; >10% threshold exceeded=true; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p2-rules.json
-- Latency: P50=2.864 ms, P95=4.654 ms, P99=4.654 ms, max=4.654 ms, samples=3
-- GC: gen0=1, gen1=0, gen2=0, allocatedBytes=9113128, bytes/op=3037709.333, bytes/tick=3037709.333, pauseDeltaMs=1.222, slopeBytes/tick=3046976, retainedDeltaBytes=-5618424
+- Baseline comparison: P50 +6.9%, P95 -22.4%, P99 -22.4%; >10% threshold exceeded=false; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p2-rules.json
+- Latency: P50=2.801 ms, P95=2.835 ms, P99=2.835 ms, max=2.835 ms, samples=3
+- GC: gen0=0, gen1=0, gen2=0, allocatedBytes=9112464, bytes/op=3037488, bytes/tick=3037488, pauseDeltaMs=0, slopeBytes/tick=3046968, retainedDeltaBytes=9136816
 
 ### Metrics
 
@@ -609,9 +609,9 @@
 
 | Stage | Count | P50 ms | P95 ms | P99 ms | Max ms | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| invalidate | 48 | 0.607 | 0.756 | 0.756 | 0.756 | ModifierStore Add/Remove invalidating root attribute and transitive dependents |
-| evaluate_no_explain | 756 | 1.209 | 2.643 | 2.643 | 2.643 | AttributeCalculator.Calculate(includeExplanation=false) across derived DAG order |
-| evaluate_explain_on | 756 | 1.068 | 1.254 | 1.254 | 1.254 | AttributeCalculator.Calculate(includeExplanation=true) across derived DAG order |
+| invalidate | 48 | 0.58 | 0.589 | 0.589 | 0.589 | ModifierStore Add/Remove invalidating root attribute and transitive dependents |
+| evaluate_no_explain | 756 | 1.167 | 1.168 | 1.168 | 1.168 | AttributeCalculator.Calculate(includeExplanation=false) across derived DAG order |
+| evaluate_explain_on | 756 | 1.057 | 1.086 | 1.086 | 1.086 | AttributeCalculator.Calculate(includeExplanation=true) across derived DAG order |
 
 ### Notes
 

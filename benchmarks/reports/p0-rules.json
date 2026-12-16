@@ -15,9 +15,9 @@
     "dotNetRuntimeVersion": ".NET 10.0.16",
     "gcMode": "Workstation",
     "totalAvailableMemoryBytes": 34112933888,
-    "processWorkingSetBytes": 23060480
+    "processWorkingSetBytes": 23093248
   },
-  "timestampUtc": "2026-12-16T13:10:45.1946162\u002B00:00",
+  "timestampUtc": "2026-12-16T14:39:47.2132183\u002B00:00",
   "commandLine": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.Rules\\bin\\Release\\net10.0\\Gsr.Benchmarks.Rules.dll --profile p0 --output benchmarks/reports/p0-rules.json --markdown-output benchmarks/reports/p0-rules.md --baseline benchmarks/reports/baseline-p0-rules.json",
   "exitCode": 0,
   "scenarios": [
@@ -41,32 +41,32 @@
         "dotNetRuntimeVersion": ".NET 10.0.16",
         "gcMode": "Workstation",
         "totalAvailableMemoryBytes": 34112933888,
-        "processWorkingSetBytes": 23060480
+        "processWorkingSetBytes": 23093248
       },
-      "timestampUtc": "2026-12-16T13:10:45.1946162\u002B00:00",
+      "timestampUtc": "2026-12-16T14:39:47.2132183\u002B00:00",
       "reproduceCommand": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.Rules\\bin\\Release\\net10.0\\Gsr.Benchmarks.Rules.dll --profile p0 --output benchmarks/reports/p0-rules.json --markdown-output benchmarks/reports/p0-rules.md --baseline benchmarks/reports/baseline-p0-rules.json",
       "tickCount": 15,
       "warmupIterations": 30,
       "measureIterations": 15,
       "latency": {
-        "p50Ms": 1.295,
-        "p95Ms": 5.2956,
-        "p99Ms": 5.2956,
-        "maxMs": 5.2956,
-        "minMs": 1.2727,
-        "meanMs": 1.5696133333333333,
+        "p50Ms": 1.3329,
+        "p95Ms": 2.4558,
+        "p99Ms": 2.4558,
+        "maxMs": 2.4558,
+        "minMs": 1.3113,
+        "meanMs": 1.4178199999999999,
         "sampleCount": 15
       },
       "perStage": [
         {
           "stage": "compile_setup",
           "latency": {
-            "p50Ms": 23.2167,
-            "p95Ms": 23.2167,
-            "p99Ms": 23.2167,
-            "maxMs": 23.2167,
-            "minMs": 23.2167,
-            "meanMs": 23.2167,
+            "p50Ms": 23.1753,
+            "p95Ms": 23.1753,
+            "p99Ms": 23.1753,
+            "maxMs": 23.1753,
+            "minMs": 23.1753,
+            "meanMs": 23.1753,
             "sampleCount": 1
           },
           "count": 32,
@@ -75,12 +75,12 @@
         {
           "stage": "trigger_index_wakeup",
           "latency": {
-            "p50Ms": 0.0178,
-            "p95Ms": 0.024399999999999995,
-            "p99Ms": 0.024399999999999995,
-            "maxMs": 0.024399999999999995,
-            "minMs": 0.0161,
-            "meanMs": 0.018433333333333333,
+            "p50Ms": 0.0167,
+            "p95Ms": 0.0354,
+            "p99Ms": 0.0354,
+            "maxMs": 0.0354,
+            "minMs": 0.014299999999999998,
+            "meanMs": 0.018586666666666665,
             "sampleCount": 15
           },
           "count": 10199,
@@ -89,12 +89,12 @@
         {
           "stage": "evaluate_condition_actions",
           "latency": {
-            "p50Ms": 1.2706,
-            "p95Ms": 5.2654000000000005,
-            "p99Ms": 5.2654000000000005,
-            "maxMs": 5.2654000000000005,
-            "minMs": 1.2474,
-            "meanMs": 1.5421466666666668,
+            "p50Ms": 1.3080999999999998,
+            "p95Ms": 2.4281,
+            "p99Ms": 2.4281,
+            "maxMs": 2.4281,
+            "minMs": 1.2883999999999998,
+            "meanMs": 1.39062,
             "sampleCount": 15
           },
           "count": 10199,
@@ -103,12 +103,12 @@
         {
           "stage": "budget_rollback_probe",
           "latency": {
-            "p50Ms": 0.0066,
-            "p95Ms": 0.0116,
-            "p99Ms": 0.0116,
-            "maxMs": 0.0116,
-            "minMs": 0.0045,
-            "meanMs": 0.007033333333333332,
+            "p50Ms": 0.0058,
+            "p95Ms": 0.0092,
+            "p99Ms": 0.0092,
+            "maxMs": 0.0092,
+            "minMs": 0.0043,
+            "meanMs": 0.006246666666666668,
             "sampleCount": 15
           },
           "count": 15,
@@ -186,13 +186,13 @@
         "allocatedBytesTotal": 11137808,
         "allocatedBytesPerOp": 742520.5333333333,
         "allocatedBytesPerTick": 742520.5333333333,
-        "heapBytesBefore": 12643600,
-        "heapBytesAfter": 7790768,
-        "workingSetBytesBefore": 57810944,
-        "workingSetBytesAfter": 60604416,
-        "retainedBytesDelta": -4852832,
-        "memorySlopeBytesPerTick": -514171.4,
-        "gcPauseMsDelta": 3.944,
+        "heapBytesBefore": 9636008,
+        "heapBytesAfter": 3490328,
+        "workingSetBytesBefore": 55517184,
+        "workingSetBytesAfter": 56950784,
+        "retainedBytesDelta": -6145680,
+        "memorySlopeBytesPerTick": -368429.17142857146,
+        "gcPauseMsDelta": 1.129,
         "memorySampleCount": 15
       },
       "budget": {
@@ -200,10 +200,9 @@
         "statusText": "PASS",
         "budgetMs": 16.7,
         "budgetP99Ms": 0,
-        "reason": "P0 60Hz budget requires P95 \u003C 16.7 ms; measured P95=5.296 ms, P99=5.296 ms.",
+        "reason": "P0 60Hz budget requires P95 \u003C 16.7 ms; measured P95=2.456 ms, P99=2.456 ms.",
         "bottleneck": "Hot trigger buckets wake thousands of rule instances per signal; every hot instance evaluates its condition and targets, plans actions and commits its commands through a fresh IntentBuffer and CommitCoordinator batch.",
         "optimizationSuggestions": [
-          "Bound the CommitCoordinator idempotency retention so accepted command results stop accumulating in GC-heavy dictionaries",
           "Commit rule actions once per signal instead of once per hot instance",
           "Partition hot trigger buckets by scope to bound fan-out"
         ]
@@ -214,9 +213,9 @@
         "baselinePath": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\reports\\baseline-p0-rules.json",
         "baselineDatasetHash": "sha256:87b7380096fd83cf418c6b3ef5e895af056558e6659c9d87e839cfeea3d4cdf7",
         "currentDatasetHash": "sha256:87b7380096fd83cf418c6b3ef5e895af056558e6659c9d87e839cfeea3d4cdf7",
-        "medianDeltaPercent": -89.09657320872275,
-        "p95DeltaPercent": -77.05058699637272,
-        "p99DeltaPercent": -77.05058699637272,
+        "medianDeltaPercent": -88.77746905784288,
+        "p95DeltaPercent": -89.35735923137928,
+        "p99DeltaPercent": -89.35735923137928,
         "exceededThreshold": false,
         "notes": ""
       },
@@ -251,32 +250,32 @@
         "dotNetRuntimeVersion": ".NET 10.0.16",
         "gcMode": "Workstation",
         "totalAvailableMemoryBytes": 34112933888,
-        "processWorkingSetBytes": 23060480
+        "processWorkingSetBytes": 23093248
       },
-      "timestampUtc": "2026-12-16T13:10:45.1946162\u002B00:00",
+      "timestampUtc": "2026-12-16T14:39:47.2132183\u002B00:00",
       "reproduceCommand": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.Rules\\bin\\Release\\net10.0\\Gsr.Benchmarks.Rules.dll --profile p0 --output benchmarks/reports/p0-rules.json --markdown-output benchmarks/reports/p0-rules.md --baseline benchmarks/reports/baseline-p0-rules.json",
       "tickCount": 15,
       "warmupIterations": 30,
       "measureIterations": 15,
       "latency": {
-        "p50Ms": 3.6962,
-        "p95Ms": 5.3775,
-        "p99Ms": 5.3775,
-        "maxMs": 5.3775,
-        "minMs": 3.5957,
-        "meanMs": 3.817693333333333,
+        "p50Ms": 3.5067,
+        "p95Ms": 5.2138,
+        "p99Ms": 5.2138,
+        "maxMs": 5.2138,
+        "minMs": 3.4349,
+        "meanMs": 3.676093333333333,
         "sampleCount": 15
       },
       "perStage": [
         {
           "stage": "invalidate",
           "latency": {
-            "p50Ms": 1.4339000000000002,
-            "p95Ms": 1.5195000000000005,
-            "p99Ms": 1.5195000000000005,
-            "maxMs": 1.5195000000000005,
-            "minMs": 1.4057,
-            "meanMs": 1.44536,
+            "p50Ms": 1.2925,
+            "p95Ms": 1.3886000000000003,
+            "p99Ms": 1.3886000000000003,
+            "maxMs": 1.3886000000000003,
+            "minMs": 1.2631999999999999,
+            "meanMs": 1.3059733333333334,
             "sampleCount": 15
           },
           "count": 480,
@@ -285,12 +284,12 @@
         {
           "stage": "evaluate_no_explain",
           "latency": {
-            "p50Ms": 1.1307,
-            "p95Ms": 1.2288,
-            "p99Ms": 1.2288,
-            "maxMs": 1.2288,
-            "minMs": 1.1124,
-            "meanMs": 1.1450799999999999,
+            "p50Ms": 1.1263,
+            "p95Ms": 2.7790999999999997,
+            "p99Ms": 2.7790999999999997,
+            "maxMs": 2.7790999999999997,
+            "minMs": 1.1054000000000002,
+            "meanMs": 1.2548933333333332,
             "sampleCount": 15
           },
           "count": 1800,
@@ -299,12 +298,12 @@
         {
           "stage": "evaluate_explain_on",
           "latency": {
-            "p50Ms": 1.1041,
-            "p95Ms": 2.8164,
-            "p99Ms": 2.8164,
-            "maxMs": 2.8164,
-            "minMs": 1.0686,
-            "meanMs": 1.2259333333333333,
+            "p50Ms": 1.0876,
+            "p95Ms": 1.1952,
+            "p99Ms": 1.1952,
+            "maxMs": 1.1952,
+            "minMs": 1.063,
+            "meanMs": 1.1138533333333336,
             "sampleCount": 15
           },
           "count": 1800,
@@ -382,13 +381,13 @@
         "allocatedBytesTotal": 22234856,
         "allocatedBytesPerOp": 1482323.7333333334,
         "allocatedBytesPerTick": 1482323.7333333334,
-        "heapBytesBefore": 18410688,
-        "heapBytesAfter": 25915232,
-        "workingSetBytesBefore": 67325952,
-        "workingSetBytesAfter": 72331264,
-        "retainedBytesDelta": 7504544,
-        "memorySlopeBytesPerTick": 165782.54285714283,
-        "gcPauseMsDelta": 1.6879999999999988,
+        "heapBytesBefore": 18115472,
+        "heapBytesAfter": 25620696,
+        "workingSetBytesBefore": 65695744,
+        "workingSetBytesAfter": 71221248,
+        "retainedBytesDelta": 7505224,
+        "memorySlopeBytesPerTick": 164967.79999999996,
+        "gcPauseMsDelta": 1.58,
         "memorySampleCount": 15
       },
       "budget": {
@@ -396,7 +395,7 @@
         "statusText": "PASS",
         "budgetMs": 16.7,
         "budgetP99Ms": 0,
-        "reason": "P0 60Hz budget requires P95 \u003C 16.7 ms; measured P95=5.378 ms, P99=5.378 ms.",
+        "reason": "P0 60Hz budget requires P95 \u003C 16.7 ms; measured P95=5.214 ms, P99=5.214 ms.",
         "bottleneck": "AttributeCalculator sorts modifier snapshots per key and Explain on allocates contribution/decision strings for every modifier and stage.",
         "optimizationSuggestions": [
           "Avoid LINQ/string allocation in explanation decisions outside diagnostics",
@@ -410,9 +409,9 @@
         "baselinePath": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\reports\\baseline-p0-rules.json",
         "baselineDatasetHash": "sha256:9121315387ddc576a759ca1eae61c63d10ee878d3688f07a556fddc6baed6a79",
         "currentDatasetHash": "sha256:9121315387ddc576a759ca1eae61c63d10ee878d3688f07a556fddc6baed6a79",
-        "medianDeltaPercent": 8.047589815545619,
-        "p95DeltaPercent": -22.250014458388755,
-        "p99DeltaPercent": -22.250014458388755,
+        "medianDeltaPercent": 2.50811190037709,
+        "p95DeltaPercent": -24.616852697935347,
+        "p99DeltaPercent": -24.616852697935347,
         "exceededThreshold": false,
         "notes": ""
       },

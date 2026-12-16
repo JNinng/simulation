@@ -15,10 +15,10 @@
     "dotNetRuntimeVersion": ".NET 10.0.16",
     "gcMode": "Workstation",
     "totalAvailableMemoryBytes": 34112933888,
-    "processWorkingSetBytes": 23162880
+    "processWorkingSetBytes": 23052288
   },
-  "timestampUtc": "2026-12-16T13:11:26.3739092\u002B00:00",
-  "commandLine": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.Rules\\bin\\Release\\net10.0\\Gsr.Benchmarks.Rules.dll --verify --output benchmarks/reports/verify-rules.json --markdown-output benchmarks/reports/verify-rules.md",
+  "timestampUtc": "2026-12-16T14:40:13.1544639\u002B00:00",
+  "commandLine": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.Rules\\bin\\Release\\net10.0\\Gsr.Benchmarks.Rules.dll --verify --output benchmarks/reports/verify-rules.json",
   "exitCode": 0,
   "scenarios": [
     {
@@ -41,10 +41,10 @@
         "dotNetRuntimeVersion": ".NET 10.0.16",
         "gcMode": "Workstation",
         "totalAvailableMemoryBytes": 34112933888,
-        "processWorkingSetBytes": 23162880
+        "processWorkingSetBytes": 23052288
       },
-      "timestampUtc": "2026-12-16T13:11:26.3739092\u002B00:00",
-      "reproduceCommand": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.Rules\\bin\\Release\\net10.0\\Gsr.Benchmarks.Rules.dll --verify --output benchmarks/reports/verify-rules.json --markdown-output benchmarks/reports/verify-rules.md",
+      "timestampUtc": "2026-12-16T14:40:13.1544639\u002B00:00",
+      "reproduceCommand": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.Rules\\bin\\Release\\net10.0\\Gsr.Benchmarks.Rules.dll --verify --output benchmarks/reports/verify-rules.json",
       "tickCount": 0,
       "warmupIterations": 0,
       "measureIterations": 0,

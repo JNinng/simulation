@@ -1,0 +1,131 @@
+{
+  "id": "fire-fertilizes-soil",
+  "namespace": "sample.firetofertility",
+  "version": "1.0.0",
+  "trustLevel": "L1",
+  "scopePolicy": "World",
+  "triggers": [
+    {
+      "kind": "gsr.events.event-type",
+      "schema": "gsr.combat.damage-resolved",
+      "schemaVersion": 1,
+      "parameters": {
+        "eventType": "gsr.combat.damage-resolved"
+      }
+    }
+  ],
+  "condition": {
+    "op": "and",
+    "children": [
+      {
+        "op": "compare",
+        "left": {
+          "op": "read_trigger_field",
+          "schema": "gsr.combat.damage-resolved",
+          "schemaVersion": 1,
+          "field": "gsr.combat.damage.type",
+          "resultType": "EnumId"
+        },
+        "comparison": "equal",
+        "right": {
+          "op": "enum_constant",
+          "enumNamespace": "gsr.damage-type",
+          "value": "fire"
+        }
+      },
+      {
+        "op": "compare",
+        "left": {
+          "op": "read_trigger_field",
+          "schema": "gsr.combat.damage-resolved",
+          "schemaVersion": 1,
+          "field": "gsr.combat.damage.amount-applied",
+          "resultType": "Fixed64"
+        },
+        "comparison": "greater_than",
+        "right": {
+          "op": "fixed64_constant",
+          "raw": 0
+        }
+      }
+    ]
+  },
+  "targets": {
+    "resolver": "gsr.spatial.plots-within-radius-of-event-subject",
+    "schema": "gsr.spatial.query.plots",
+    "schemaVersion": 1,
+    "parameters": {
+      "radiusQuantized": 3000
+    },
+    "maxTargets": 12,
+    "binding": "SnapshotAtTrigger"
+  },
+  "actions": [
+    {
+      "kind": "gsr.agriculture.add-soil-amendment",
+      "schema": "gsr.agriculture.add-soil-amendment",
+      "schemaVersion": 1,
+      "parameters": {
+        "amountPerAppliedDamage": 0.025,
+        "maximumPerPlot": 2.0
+      },
+      "capability": "action.gsr.agriculture.add-soil-amendment",
+      "inputs": {
+        "gsr.agriculture.input.damage-amount": {
+          "from": "trigger_field",
+          "schema": "gsr.combat.damage-resolved",
+          "schemaVersion": 1,
+          "field": "gsr.combat.damage.amount-applied",
+          "resultType": "Fixed64"
+        },
+        "gsr.agriculture.input.damage-source": {
+          "from": "trigger_field",
+          "schema": "gsr.combat.damage-resolved",
+          "schemaVersion": 1,
+          "field": "gsr.combat.damage.source",
+          "resultType": "ObjectRef"
+        },
+        "gsr.agriculture.input.plot": {
+          "from": "target_object"
+        }
+      }
+    }
+  ],
+  "targetBinding": "SnapshotAtTrigger",
+  "removalPolicy": "RemoveOwnedState",
+  "lifecycle": {
+    "mode": "Repeating",
+    "refreshPolicy": "KeepExisting",
+    "maximumActivations": 0
+  },
+  "conflictPolicy": "StablePriorityWinner",
+  "priority": 10,
+  "conflictGroup": "sample.firetofertility.fire-fertilizes-soil",
+  "budget": {
+    "maxInstructions": 96,
+    "maxTargets": 12,
+    "maxCommands": 12,
+    "maxEvents": 24,
+    "maxCausalDepth": 4,
+    "maxActivationsPerWindow": 32
+  },
+  "requiredCapabilities": [
+    "action.gsr.agriculture.add-soil-amendment"
+  ],
+  "x-mod-manifest": {
+    "modId": "sample.firetofertility",
+    "version": "1.0.0",
+    "apiRange": ">=1.0.0 <2.0.0",
+    "trustLevel": "L1",
+    "requestedCapabilities": [
+      "action.gsr.agriculture.add-soil-amendment"
+    ],
+    "ownedSchemas": [
+      "sample.firetofertility.rule-dsl"
+    ],
+    "contentId": "sample.firetofertility.fire-fertilizes-soil",
+    "contentSchema": "sample.firetofertility.rule-dsl",
+    "contentSchemaVersion": 1,
+    "relativeFilePath": "rules/fire-to-fertility.json"
+  }
+}

@@ -15,9 +15,9 @@
     "dotNetRuntimeVersion": ".NET 10.0.16",
     "gcMode": "Workstation",
     "totalAvailableMemoryBytes": 34112933888,
-    "processWorkingSetBytes": 24416256
+    "processWorkingSetBytes": 23183360
   },
-  "timestampUtc": "2026-12-16T00:45:47.8237550\u002B00:00",
+  "timestampUtc": "2026-12-16T13:11:24.1834095\u002B00:00",
   "commandLine": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.EndToEnd\\bin\\Release\\net10.0\\Gsr.Benchmarks.EndToEnd.dll --profile p0 --output benchmarks/reports/p0-endtoend.json --baseline benchmarks/reports/baseline-p0-endtoend.json",
   "exitCode": 0,
   "scenarios": [
@@ -41,32 +41,32 @@
         "dotNetRuntimeVersion": ".NET 10.0.16",
         "gcMode": "Workstation",
         "totalAvailableMemoryBytes": 34112933888,
-        "processWorkingSetBytes": 24416256
+        "processWorkingSetBytes": 23183360
       },
-      "timestampUtc": "2026-12-16T00:45:47.8237550\u002B00:00",
+      "timestampUtc": "2026-12-16T13:11:24.1834095\u002B00:00",
       "reproduceCommand": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.EndToEnd\\bin\\Release\\net10.0\\Gsr.Benchmarks.EndToEnd.dll --profile p0 --output benchmarks/reports/p0-endtoend.json --baseline benchmarks/reports/baseline-p0-endtoend.json",
       "tickCount": 10,
       "warmupIterations": 1,
       "measureIterations": 10,
       "latency": {
-        "p50Ms": 2.7709,
-        "p95Ms": 3.5679,
-        "p99Ms": 3.5679,
-        "maxMs": 3.5679,
-        "minMs": 2.7046,
-        "meanMs": 2.9762499999999994,
+        "p50Ms": 1.9807,
+        "p95Ms": 3.5435,
+        "p99Ms": 3.5435,
+        "maxMs": 3.5435,
+        "minMs": 1.9404,
+        "meanMs": 2.23673,
         "sampleCount": 10
       },
       "perStage": [
         {
           "stage": "snapshot_reset_restore",
           "latency": {
-            "p50Ms": 3.5843,
-            "p95Ms": 5.0264,
-            "p99Ms": 5.0264,
-            "maxMs": 5.0264,
-            "minMs": 3.5397,
-            "meanMs": 3.87462,
+            "p50Ms": 3.6091,
+            "p95Ms": 4.4558,
+            "p99Ms": 4.4558,
+            "maxMs": 4.4558,
+            "minMs": 3.5659,
+            "meanMs": 3.8763400000000003,
             "sampleCount": 10
           },
           "count": 80,
@@ -75,12 +75,12 @@
         {
           "stage": "timer_schedule",
           "latency": {
-            "p50Ms": 0.0156,
-            "p95Ms": 0.0288,
-            "p99Ms": 0.0288,
-            "maxMs": 0.0288,
-            "minMs": 0.0142,
-            "meanMs": 0.01719,
+            "p50Ms": 0.0158,
+            "p95Ms": 0.028,
+            "p99Ms": 0.028,
+            "maxMs": 0.028,
+            "minMs": 0.015,
+            "meanMs": 0.018109999999999998,
             "sampleCount": 10
           },
           "count": 16,
@@ -89,12 +89,12 @@
         {
           "stage": "damage_combat_rule_agriculture",
           "latency": {
-            "p50Ms": 2.0864,
-            "p95Ms": 2.8945,
-            "p99Ms": 2.8945,
-            "maxMs": 2.8945,
-            "minMs": 2.0224,
-            "meanMs": 2.24622,
+            "p50Ms": 1.317,
+            "p95Ms": 2.8818,
+            "p99Ms": 2.8818,
+            "maxMs": 2.8818,
+            "minMs": 1.2899,
+            "meanMs": 1.5323200000000001,
             "sampleCount": 10
           },
           "count": 160,
@@ -103,12 +103,12 @@
         {
           "stage": "timer_pop_due",
           "latency": {
-            "p50Ms": 0.0073,
-            "p95Ms": 0.0086,
-            "p99Ms": 0.0086,
-            "maxMs": 0.0086,
-            "minMs": 0.0065,
-            "meanMs": 0.00735,
+            "p50Ms": 0.0065,
+            "p95Ms": 0.008,
+            "p99Ms": 0.008,
+            "maxMs": 0.008,
+            "minMs": 0.0062,
+            "meanMs": 0.006789999999999999,
             "sampleCount": 10
           },
           "count": 8,
@@ -117,12 +117,12 @@
         {
           "stage": "event_queue_publish",
           "latency": {
-            "p50Ms": 0.0114,
-            "p95Ms": 0.0171,
-            "p99Ms": 0.0171,
-            "maxMs": 0.0171,
-            "minMs": 0.011,
-            "meanMs": 0.01216,
+            "p50Ms": 0.0111,
+            "p95Ms": 0.0244,
+            "p99Ms": 0.0244,
+            "maxMs": 0.0244,
+            "minMs": 0.0107,
+            "meanMs": 0.01278,
             "sampleCount": 10
           },
           "count": 8,
@@ -131,12 +131,12 @@
         {
           "stage": "event_queue_dequeue",
           "latency": {
-            "p50Ms": 0.002,
-            "p95Ms": 0.0022,
-            "p99Ms": 0.0022,
-            "maxMs": 0.0022,
-            "minMs": 0.0019,
-            "meanMs": 0.00204,
+            "p50Ms": 0.0022,
+            "p95Ms": 0.0023,
+            "p99Ms": 0.0023,
+            "maxMs": 0.0023,
+            "minMs": 0.002,
+            "meanMs": 0.00217,
             "sampleCount": 10
           },
           "count": 8,
@@ -145,12 +145,12 @@
         {
           "stage": "season_boundary_crop",
           "latency": {
-            "p50Ms": 0.6466,
-            "p95Ms": 0.81,
-            "p99Ms": 0.81,
-            "maxMs": 0.81,
-            "minMs": 0.6369,
-            "meanMs": 0.69091,
+            "p50Ms": 0.6244,
+            "p95Ms": 0.7697,
+            "p99Ms": 0.7697,
+            "maxMs": 0.7697,
+            "minMs": 0.6076,
+            "meanMs": 0.66425,
             "sampleCount": 10
           },
           "count": 8,
@@ -225,16 +225,16 @@
         "gen0Collections": 2,
         "gen1Collections": 1,
         "gen2Collections": 0,
-        "allocatedBytesTotal": 32700928,
-        "allocatedBytesPerOp": 3270092.8,
-        "allocatedBytesPerTick": 3270092.8,
-        "heapBytesBefore": 7884640,
-        "heapBytesAfter": 6822944,
-        "workingSetBytesBefore": 46419968,
-        "workingSetBytesAfter": 57458688,
-        "retainedBytesDelta": -1061696,
-        "memorySlopeBytesPerTick": -479616.8242424242,
-        "gcPauseMsDelta": 1.885,
+        "allocatedBytesTotal": 29949056,
+        "allocatedBytesPerOp": 2994905.6,
+        "allocatedBytesPerTick": 2994905.6,
+        "heapBytesBefore": 7655368,
+        "heapBytesAfter": 3923624,
+        "workingSetBytesBefore": 50782208,
+        "workingSetBytesAfter": 62349312,
+        "retainedBytesDelta": -3731744,
+        "memorySlopeBytesPerTick": -2566.642424242424,
+        "gcPauseMsDelta": 2.071,
         "memorySampleCount": 10
       },
       "budget": {
@@ -242,7 +242,7 @@
         "statusText": "PASS",
         "budgetMs": 16.7,
         "budgetP99Ms": 0,
-        "reason": "P0 60Hz budget requires P95 \u003C 16.7 ms; measured P95=3.568 ms, P99=3.568 ms.",
+        "reason": "P0 60Hz budget requires P95 \u003C 16.7 ms; measured P95=3.543 ms, P99=3.543 ms.",
         "bottleneck": "Illustrative scaled E2E script cycle across all worlds; hot path is repeated rule evaluation, spatial target resolution, soil transactions, and crop season settlement per world.",
         "optimizationSuggestions": [
           "Batch seasonal crop processing across plots instead of per-world handler chains",
@@ -256,9 +256,9 @@
         "baselinePath": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\reports\\baseline-p0-endtoend.json",
         "baselineDatasetHash": "sha256:14d02d54368c7f6df9d727f27ef3ccf022b1dc8fe9c9ce25a82f432067d016eb",
         "currentDatasetHash": "sha256:14d02d54368c7f6df9d727f27ef3ccf022b1dc8fe9c9ce25a82f432067d016eb",
-        "medianDeltaPercent": -5.937266616878269,
-        "p95DeltaPercent": -1.1607291262673847,
-        "p99DeltaPercent": -1.1607291262673847,
+        "medianDeltaPercent": -32.761898295878886,
+        "p95DeltaPercent": -1.8366668513491062,
+        "p99DeltaPercent": -1.8366668513491062,
         "exceededThreshold": false,
         "notes": ""
       },

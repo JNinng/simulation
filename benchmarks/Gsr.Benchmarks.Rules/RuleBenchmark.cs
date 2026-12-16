@@ -491,8 +491,8 @@ public static class RuleBenchmark
         BudgetInfo budget = ProfileBudget.EvaluateLatency(
             context.Profile,
             stats,
-            "Hot trigger buckets wake thousands of rule instances per signal; RuleEvaluator re-reads instance state, resolves targets, plans actions and commits per hot instance.",
-            ["Cache compiled condition evaluation metadata per plan", "Batch instance-store compare-and-update and avoid per-evaluation RuleActionBatch allocations", "Partition hot trigger buckets by scope to bound fan-out"]);
+            "Hot trigger buckets wake thousands of rule instances per signal; every hot instance evaluates its condition and targets, plans actions and commits its commands through a fresh IntentBuffer and CommitCoordinator batch.",
+            ["Bound the CommitCoordinator idempotency retention so accepted command results stop accumulating in GC-heavy dictionaries", "Commit rule actions once per signal instead of once per hot instance", "Partition hot trigger buckets by scope to bound fan-out"]);
         long measuredAccepted = measuredAcceptedAfter - measuredAcceptedBefore;
         ScenarioMetrics metrics = new()
         {

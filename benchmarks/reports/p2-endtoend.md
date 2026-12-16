@@ -6,7 +6,7 @@
 | RuntimeVersion | gsr-benchmarks-1.0.0 |
 | ContentSetHash | sha256:9a17b1a2f95dfde592f7caa6a3beb7295b009f22241da2ea15821d16babf2b65 |
 | DeterminismProfile | gsr.local-deterministic.v1 |
-| TimestampUtc (diagnostic) | 2026-12-16T00:40:44.0208813+00:00 |
+| TimestampUtc (diagnostic) | 2026-12-16T13:11:25.2347712+00:00 |
 | CommandLine | F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.EndToEnd\bin\Release\net10.0\Gsr.Benchmarks.EndToEnd.dll --profile p2 --output benchmarks/reports/p2-endtoend.json --baseline benchmarks/reports/baseline-p2-endtoend.json |
 | ExitCode | 0 |
 | Machine | OS=Microsoft Windows 10.0.18363; Arch=X64/X64; CPU=28 (Intel64 Family 6 Model 183 Stepping 1, GenuineIntel); Runtime=.NET 10.0.16; GC=Workstation; AvailableMemoryBytes=34112933888 |
@@ -15,19 +15,19 @@
 
 | Benchmark | Profile | Seed | DatasetHash | P50 ms | P95 ms | P99 ms | Max ms | Budget | Baseline P50/P95 delta % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| BENCH-E2E-001 | p2 | 0x0000000000005eed | sha256:53bbc835a4faf0bb87aa030d1aaaddd93bf1de586dbda108f5a8f4b5fca947fa | 74.149 | 95.067 | 95.067 | 95.067 | PASS | baseline established |
+| BENCH-E2E-001 | p2 | 0x0000000000005eed | sha256:53bbc835a4faf0bb87aa030d1aaaddd93bf1de586dbda108f5a8f4b5fca947fa | 47.4 | 55.758 | 55.758 | 55.758 | PASS | -36.1 / -41.3 |
 
 ## BENCH-E2E-001 (Scaled Fire-to-Fertility E2E: combat -> rule -> agriculture -> season timer -> event queue -> crop quality)
 
 - Status: COMPLETED; Profile: p2; Warmup/Measure: 1/3; Ticks: 3
 - Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.EndToEnd\bin\Release\net10.0\Gsr.Benchmarks.EndToEnd.dll --profile p2 --output benchmarks/reports/p2-endtoend.json --baseline benchmarks/reports/baseline-p2-endtoend.json`
 - DatasetHash: sha256:53bbc835a4faf0bb87aa030d1aaaddd93bf1de586dbda108f5a8f4b5fca947fa
-- Budget: PASS - P2 5-10Hz budget requires P95 < 100.0 ms; measured P95=95.067 ms, P99=95.067 ms, max=95.067 ms.
+- Budget: PASS - P2 5-10Hz budget requires P95 < 100.0 ms; measured P95=55.758 ms, P99=55.758 ms, max=55.758 ms.
 - Bottleneck: Illustrative scaled E2E script cycle across all worlds; hot path is repeated rule evaluation, spatial target resolution, soil transactions, and crop season settlement per world.
 - Optimization suggestions: Batch seasonal crop processing across plots instead of per-world handler chains; Reuse spatial query results across repeated fire events on the same target in a tick; Parallelize independent worlds only after preserving single-writer per-world determinism
-- Baseline: established at F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p2-endtoend.json
-- Latency: P50=74.149 ms, P95=95.067 ms, P99=95.067 ms, max=95.067 ms, samples=3
-- GC: gen0=9, gen1=2, gen2=1, allocatedBytes=149912616, bytes/op=49970872, bytes/tick=49970872, pauseDeltaMs=21.308, slopeBytes/tick=-712028, retainedDeltaBytes=-523128
+- Baseline comparison: P50 -36.1%, P95 -41.3%, P99 -41.3%; >10% threshold exceeded=false; baseline=F:\App\project\CSharp\simulation\benchmarks\reports\baseline-p2-endtoend.json
+- Latency: P50=47.4 ms, P95=55.758 ms, P99=55.758 ms, max=55.758 ms, samples=3
+- GC: gen0=7, gen1=2, gen2=1, allocatedBytes=121764392, bytes/op=40588130.667, bytes/tick=40588130.667, pauseDeltaMs=20.258, slopeBytes/tick=6251424, retainedDeltaBytes=5125144
 
 ### Metrics
 
@@ -102,13 +102,13 @@
 
 | Stage | Count | P50 ms | P95 ms | P99 ms | Max ms | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| snapshot_reset_restore | 192 | 29.128 | 40.11 | 40.11 | 40.11 | LoadSnapshot per world from fixed initial snapshot; excluded from script latency budget |
-| timer_schedule | 128 | 0.081 | 0.114 | 0.114 | 0.114 | TimerService schedule of season and far timers |
-| damage_combat_rule_agriculture | 1536 | 69.187 | 85.472 | 85.472 | 85.472 | DeliverDamage: combat pipeline -> rule -> spatial targets -> soil commands -> commit |
-| timer_pop_due | 64 | 0.031 | 0.042 | 0.042 | 0.042 | TimerService.PopDue for same-bucket season timers |
-| event_queue_publish | 64 | 0.074 | 0.097 | 0.097 | 0.097 | ReserveCapacity + Publish into BoundedEventQueue |
-| event_queue_dequeue | 64 | 0.015 | 0.019 | 0.019 | 0.019 | DequeueBatch causal round 0 |
-| season_boundary_crop | 64 | 4.769 | 9.322 | 9.322 | 9.322 | ProcessSeasonBoundary: calendar season event -> crop processing commands -> crop quality |
+| snapshot_reset_restore | 192 | 29.503 | 31.234 | 31.234 | 31.234 | LoadSnapshot per world from fixed initial snapshot; excluded from script latency budget |
+| timer_schedule | 128 | 0.07 | 0.078 | 0.078 | 0.078 | TimerService schedule of season and far timers |
+| damage_combat_rule_agriculture | 1536 | 42.567 | 49.365 | 49.365 | 49.365 | DeliverDamage: combat pipeline -> rule -> spatial targets -> soil commands -> commit |
+| timer_pop_due | 64 | 0.033 | 0.072 | 0.072 | 0.072 | TimerService.PopDue for same-bucket season timers |
+| event_queue_publish | 64 | 0.077 | 0.115 | 0.115 | 0.115 | ReserveCapacity + Publish into BoundedEventQueue |
+| event_queue_dequeue | 64 | 0.015 | 0.023 | 0.023 | 0.023 | DequeueBatch causal round 0 |
+| season_boundary_crop | 64 | 4.628 | 6.113 | 6.113 | 6.113 | ProcessSeasonBoundary: calendar season event -> crop processing commands -> crop quality |
 
 ### Notes
 

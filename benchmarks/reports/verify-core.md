@@ -6,8 +6,8 @@
 | RuntimeVersion | gsr-benchmarks-1.0.0 |
 | ContentSetHash | sha256:3adc8ea17f56a23a0301b7109a230ce6a8f8842903bd7210f1caa6a132ebed19 |
 | DeterminismProfile | gsr.local-deterministic.v1 |
-| TimestampUtc (diagnostic) | 2026-12-16T00:29:26.5950196+00:00 |
-| CommandLine | F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --verify --output benchmarks/reports/verify-core.json |
+| TimestampUtc (diagnostic) | 2026-12-16T13:11:26.6336407+00:00 |
+| CommandLine | F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --verify --output benchmarks/reports/verify-core.json --markdown-output benchmarks/reports/verify-core.md |
 | ExitCode | 0 |
 | Machine | OS=Microsoft Windows 10.0.18363; Arch=X64/X64; CPU=28 (Intel64 Family 6 Model 183 Stepping 1, GenuineIntel); Runtime=.NET 10.0.16; GC=Workstation; AvailableMemoryBytes=34112933888 |
 
@@ -20,7 +20,7 @@
 ## BENCH-VERIFY-CORE (Harness self-verification for core)
 
 - Status: VERIFY_OK; Profile: p0; Warmup/Measure: 0/0; Ticks: 0
-- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --verify --output benchmarks/reports/verify-core.json`
+- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.Core\bin\Release\net10.0\Gsr.Benchmarks.Core.dll --verify --output benchmarks/reports/verify-core.json --markdown-output benchmarks/reports/verify-core.md`
 - DatasetHash: sha256:97c92413d08bf942ffba186e83c2f15d877283b771fb263a9a81572b5ba5cbbd
 - Budget: NOT_RUN - verify mode performs harness self-checks only and does not measure performance.
 - Latency: P50=0 ms, P95=0 ms, P99=0 ms, max=0 ms, samples=0

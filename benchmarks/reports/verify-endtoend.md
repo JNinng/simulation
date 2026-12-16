@@ -6,8 +6,8 @@
 | RuntimeVersion | gsr-benchmarks-1.0.0 |
 | ContentSetHash | sha256:9a17b1a2f95dfde592f7caa6a3beb7295b009f22241da2ea15821d16babf2b65 |
 | DeterminismProfile | gsr.local-deterministic.v1 |
-| TimestampUtc (diagnostic) | 2026-12-16T00:41:19.0665973+00:00 |
-| CommandLine | F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.EndToEnd\bin\Release\net10.0\Gsr.Benchmarks.EndToEnd.dll --verify --output benchmarks/reports/verify-endtoend.json |
+| TimestampUtc (diagnostic) | 2026-12-16T13:11:26.5037711+00:00 |
+| CommandLine | F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.EndToEnd\bin\Release\net10.0\Gsr.Benchmarks.EndToEnd.dll --verify --output benchmarks/reports/verify-endtoend.json --markdown-output benchmarks/reports/verify-endtoend.md |
 | ExitCode | 0 |
 | Machine | OS=Microsoft Windows 10.0.18363; Arch=X64/X64; CPU=28 (Intel64 Family 6 Model 183 Stepping 1, GenuineIntel); Runtime=.NET 10.0.16; GC=Workstation; AvailableMemoryBytes=34112933888 |
 
@@ -20,7 +20,7 @@
 ## BENCH-VERIFY-ENDTOEND (Harness self-verification for endtoend)
 
 - Status: VERIFY_OK; Profile: p0; Warmup/Measure: 0/0; Ticks: 0
-- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.EndToEnd\bin\Release\net10.0\Gsr.Benchmarks.EndToEnd.dll --verify --output benchmarks/reports/verify-endtoend.json`
+- Reproduce: `F:\App\project\CSharp\simulation\benchmarks\Gsr.Benchmarks.EndToEnd\bin\Release\net10.0\Gsr.Benchmarks.EndToEnd.dll --verify --output benchmarks/reports/verify-endtoend.json --markdown-output benchmarks/reports/verify-endtoend.md`
 - DatasetHash: sha256:33b96e20d7f1180bfd3caa6d0d82ab0bcca5d6718fe185258f5d76f3610be801
 - Budget: NOT_RUN - verify mode performs harness self-checks only and does not measure performance.
 - Latency: P50=0 ms, P95=0 ms, P99=0 ms, max=0 ms, samples=0

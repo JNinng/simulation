@@ -3,6 +3,29 @@
 All notable changes to GSR (Gameplay Simulation Runtime) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to semantic versioning for its APIs and schemas.
 
+## [Unreleased]
+
+### Added
+
+- `CommitCoordinatorOptions.IdempotencyRetentionTicks`: number of commit ticks during which an accepted command result is returned again for a repeated `CommandId` or `IdempotencyKey`; defaults to 1.
+- `ITickBoundedCommandIdempotencyCache`: optional interface for an injected `ICommandIdempotencyCache` whose records expire by commit tick; the coordinator calls it at the start of every commit. `TickWindowCommandIdempotencyCache` is the new default implementation.
+
+### Changed
+
+- **Behavior change (ADR-024)**: command idempotency is bounded by a tick window instead of lasting for the lifetime of the World. Outside the window a repeated `CommandId` or `IdempotencyKey` is executed as a new command.
+- Late redelivery of an unchanged envelope is still rejected as stale by the `TargetTick` validation, so it never executes twice. Only a resubmission with the same identifiers and a later `TargetTick` executes again.
+- Callers that depended on cross-tick deduplication must widen the window or inject their own cache; an injected cache keeps its own retention policy unless it implements `ITickBoundedCommandIdempotencyCache`.
+- Idempotency records are not saved in snapshots, so a restored World starts with an empty window.
+- Within the window the default cache returns the original `CommandResult` when it carries a reason or events, and an instance equal to it otherwise.
+
+### Performance
+
+- `BENCH-RULE-001` P95 improved from 36.199 ms to 25.797 ms at P1 and from 240.386 ms to 210.990 ms at P2, with unchanged datasets, workloads and budgets.
+- P2 Rule still exceeds its 100 ms budget; the remaining cost is one commit per rule hit (see `docs/implementation/18-Future-Work.md`).
+- GC pause per tick fell from 7.0 ms to 2.2 ms at P1 and from 64.7 ms to 30.6 ms at P2.
+- Heap no longer grows with tick count under sustained command volume; it previously grew by about 6.7 MB per tick at P1 and 24.4 MB at P2.
+- Against a non-retaining control cache on the same machine (ten ticks, three interleaved rounds, P50 median), the default cache measured 26.0 ms at P1 and 182.0 ms at P2, the control 24.3 ms and 168.4 ms.
+
 ## [1.0.0] - 2026-12-16
 
 ### Added

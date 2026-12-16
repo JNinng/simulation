@@ -279,13 +279,18 @@ internal static class FireToFertilityTestFixture
 
     public static string ReplaceActionParameter(string ruleText, string oldFragment, string newFragment)
     {
-        if (!ruleText.Contains(oldFragment, StringComparison.Ordinal))
+        string normalizedText = NormalizeLineEndings(ruleText);
+        string normalizedOld = NormalizeLineEndings(oldFragment);
+        string normalizedNew = NormalizeLineEndings(newFragment);
+        if (!normalizedText.Contains(normalizedOld, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException($"Fixture fragment '{oldFragment}' was not found.");
+            throw new InvalidOperationException($"Fixture fragment '{normalizedOld}' was not found.");
         }
 
-        return ruleText.Replace(oldFragment, newFragment, StringComparison.Ordinal);
+        return normalizedText.Replace(normalizedOld, normalizedNew, StringComparison.Ordinal);
     }
+
+    private static string NormalizeLineEndings(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
 }
 
 internal sealed record TestDamageStep(

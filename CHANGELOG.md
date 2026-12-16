@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Performance
 
 - `BENCH-RULE-001` P95 improved from 36.199 ms to 25.797 ms at P1 and from 240.386 ms to 210.990 ms at P2, with unchanged datasets, workloads and budgets.
-- P2 Rule still exceeds its 100 ms budget; the remaining cost is one commit per rule hit (see `docs/implementation/18-Future-Work.md`).
+- P2 Rule still exceeds its 100 ms budget. Committing rule actions once per signal was measured and rejected: the fixed cost it could amortize is about 6% of the tick and a whole-signal commit is slower than one commit per hit. The remaining cost is in the per-hit evaluation and commit steps (see `docs/implementation/18-Future-Work.md`).
 - GC pause per tick fell from 7.0 ms to 2.2 ms at P1 and from 64.7 ms to 30.6 ms at P2.
 - Heap no longer grows with tick count under sustained command volume; it previously grew by about 6.7 MB per tick at P1 and 24.4 MB at P2.
 - Against a non-retaining control cache on the same machine (ten ticks, three interleaved rounds, P50 median), the default cache measured 26.0 ms at P1 and 182.0 ms at P2, the control 24.3 ms and 168.4 ms.

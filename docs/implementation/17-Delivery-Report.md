@@ -272,6 +272,6 @@
   - S9：P0/P1/P2 基准、1M Tick Soak、JSON+Markdown 报告与 baseline 比较（`benchmarks/reports/`）。
 - **性能结果与限制**：P0 全部场景达标（Entity P95 5.722ms、Rule P95 1.865ms，预算 16.7ms）；P1/P2 Entity 达标，P1/P2 Rule 未达标（P1 P95 52.294ms >50ms，P2 P95 342.524ms >100ms）；剩余瓶颈在 CommitCoordinator/IntentBuffer/命令信封分配与处理器分发，跨场景指标及复现命令见 `benchmarks/reports/`。1M soak 无 Timer/OwnedResource orphan，heap slope 约 0.52 B/tick。Rule 基准默认预热提高到 30 轮以消除 tiered-JIT 尖峰，未改数据集/负载/预算。
 - **契约与依赖修正**：API-PERSIST-002 契约位于 `Gsr.Persistence.Abstractions`（`IWorldRestorer` 仍在 `Gsr.Persistence.Runtime`/`Gsr.Persistence.Json`）；经批准允许 `Gsr.Scheduling -> Gsr.Time`、Agriculture/Organization 所需 Core 契约依赖并同步 `04-Dependency-Graph.md` 与依赖规则测试；`ICommandHandler<T>`/`IEventHandler<T>` 因 C# CS1961 去掉类型参数 `in` 逆变修饰而保留 `in` 参数签名。
-- **OPEN/Proposed ADR 基线**：未擅自拍板。`ADR-008/009/010/015/017` 保持 Proposed，`ADR-011/012/014/018` 保持 Open；首版按文档推荐基线实现（自研 SoA、仅 L0/L1、单 World 单逻辑提交者、无网络同步、LocalDeterministic、JSON SourceGen、+1 迁移链），后续按发行说明中的限制与触发条件另立决策。
+- **ADR 定版**：项目负责人于 2026-12-16 依据实现、测试与基准证据完成全部剩余 ADR 定版，`02-Engineering-Decisions.md` 状态表更新为 Accepted 并新增逐项决策记录（决策人/日期/目标平台/业务约束/候选实测/兼容影响）：ADR-008/009/010/015/017 按推荐基线定版；ADR-011 锁定自有 SoA/IEntityStore；ADR-012 锁定仅 L0/L1（L2/L3 关闭）；ADR-014 锁定首版无网络同步/回滚；ADR-018 锁定首版单 World 单逻辑提交者。后续切换需另立 ADR。
 - **兼容与运行限制**：HOST-001 核心快照目前覆盖 TimeDomain/RNG/Timer/EventQueue/Tick/Seed/Identity，领域 participant 通过各自契约适配；Weather 为单 zone/单日历；Field `ChunkEdgeLength <= 128`；DSL 仅支持受限 JSON 与根级 `x-...` opaque 扩展；未知 optional chunk 原样保留、未知 required 拒绝激活。
 - **变更记录**：用户可见变更与 P1/P2 差异、兼容限制已汇总至仓库根 `CHANGELOG.md`。

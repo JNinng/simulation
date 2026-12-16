@@ -11,17 +11,17 @@
 | ADR-005 | Scheduler 并行 DAG | Accepted | Read/Write Resource Key 冲突建图；冲突按稳定 SystemId 串行偏序 |
 | ADR-006 | 事务边界 | Accepted | Domain Transaction 原子；跨长流程 Saga/Outbox |
 | ADR-007 | Rule AST 与目标 | Accepted | 强类型受限 AST；默认 Target Snapshot；预算编译检查 |
-| ADR-008 | Gameplay 数值类型 | Proposed | 权威数值首版优先 Q32.32；需目标平台吞吐/范围测试后定版 |
-| ADR-009 | 确定性 RNG | Proposed | xoshiro256** v1 + SplitMix64 派生；AlgorithmId/version/状态落档 |
-| ADR-010 | 存档编码 | Proposed | JSON Source Generator 作为可读首版；基准达不到时引入版本化二进制 codec |
-| ADR-011 | ECS 后端 | Open | 先自有 `IEntityStore` 适配口；对 Friflo/Arch/自研 SoA 做 PoC，禁止公共 API 泄漏供应商类型 |
-| ADR-012 | Mod 脚本执行后端 | Open | 首版仅 L0/L1；未来 Wasm 优先候选；Lua/进程外脚本为备选 |
+| ADR-008 | Gameplay 数值类型 | Accepted | 首版权威数值采用 Q32.32 Fixed64；空间/Field 可独立量化；变更需新 ADR |
+| ADR-009 | 确定性 RNG | Accepted | xoshiro256** v1 + SplitMix64 派生；AlgorithmId/version/状态落档 |
+| ADR-010 | 存档编码 | Accepted | 首版 JSON Source Generator；若真实规模不达标另立 ADR 引入版本化二进制 codec |
+| ADR-011 | ECS 后端 | Accepted | 首版自有 IEntityStore/SoA；切换第三方 ECS 需另立 ADR 通过基准/授权/AOT 门禁 |
+| ADR-012 | Mod 脚本执行后端 | Accepted | 首版仅 L0 数据 + L1 声明式 DSL；L2/L3 关闭，未来 L2 另立 ADR 优先评估 Wasm |
 | ADR-013 | 确定性等级 | Accepted | 首版承诺 LocalDeterministic；CrossPlatformBitwise 未承诺，需另立 ADR |
-| ADR-014 | 网络同步/回滚 | Open | 首版不承诺 lockstep 或 rollback netcode；保留 InputLog/CommandJournal 扩展口 |
-| ADR-015 | Schema 兼容窗口 | Proposed | 首版保证当前版本与上一个 minor 可迁移；跨 major 由显式迁移包承接 |
+| ADR-014 | 网络同步/回滚 | Accepted | 首版不承诺 lockstep 或 rollback netcode；保留 InputLog/CommandJournal 扩展口 |
+| ADR-015 | Schema 兼容窗口 | Accepted | 首版当前版本 + 上一个 minor 连续 +1 迁移；跨 major 由显式迁移包承接 |
 | ADR-016 | .NET 宿主部署模式 | Accepted | 首版 `net10.0` + Headless .NET Host；Unity/NativeAOT/裁剪/AOT 适配另行决策 |
-| ADR-017 | 空间数值/量化 | Proposed | SpatialFrame 声明量纲和量化；权威位置优先定点/整数格，需导航基准验证 |
-| ADR-018 | 分区并行 | Open | 首版单 World 单逻辑提交者；后续按 Partition 分片，需跨分区消息协议 PoC |
+| ADR-017 | 空间数值/量化 | Accepted | SpatialFrame + Int64 量化坐标；距离平方 UInt128；double 仅非权威投影 |
+| ADR-018 | 分区并行 | Accepted | 首版单 World 单逻辑提交者；后续瓶颈成立先做单进程多 Partition PoC 并另立 ADR |
 | ADR-019 | 属性缓存策略 | Accepted | Dirty Propagation + Version；读取 dirty 值可惰性拓扑重算或屏障批量重算 |
 | ADR-020 | Snapshot 原子写入 | Accepted | 临时文件/对象存储键、校验后原子替换；保留最近有效快照 |
 | ADR-021 | 未知扩展数据 | Accepted | OpaqueRecord 原样保留；不能解析的必需定义则拒绝激活该 World |
@@ -192,3 +192,53 @@ OPEN 项必须由技术负责人记录：决策人、目标平台、业务约束
 **决策**：Calendar 在提交季节边界后只发布版本化 `SeasonStarted` 事实。`Gsr.Integrations.CombatAgriculture`（或后续拆分出的 `Gsr.Integrations.CalendarAgriculture`）提供 `SeasonStartedAgricultureHandler`，将事件字段映射为农业公开的 `ProcessCropSeasonCommand(CalendarKey, SeasonKey, SeasonOrdinal)`。农业侧只接受稳定、命名空间化的键与序号，不引用 Calendar 类型。重复事件通过 `EventId + CalendarKey + SeasonOrdinal` 派生的幂等键去重。
 
 **影响**：`Gsr.Domains.Agriculture` 不引用 `Gsr.Domains.CalendarWeather`；`AGRI-002` 不依赖 `CAL-001`，只负责消费农业命令；`INTEG-001` 依赖 `CAL-001` 并负责桥接及跨域测试。此契约不可由编码任务改变。
+
+## ADR 定版记录（2026-12-16）
+
+以下 9 项 ADR 由项目负责人在实施完成后依据已交付实现、测试与基准证据定版。此前 `Proposed`/`Open` 状态为 2026-12-15 文档基线；现统一更新为 `Accepted`。每项记录决策人、决定日期、目标平台、业务约束、候选实测与兼容影响；未列出的后续条件性 ADR（如目标引擎/跨平台位级一致）仍按原文在条件成立时另立。
+
+- **ADR-008 · 数值类型（Proposed → Accepted）**
+  - 决策人/日期：项目负责人 JNinng / 2026-12-16；目标平台：Headless .NET 10（`net10.0`，SDK 10.0.405）。
+  - 业务约束：权威 Gameplay 数值必须确定性、无浮点累积；只读分析/投影可用 double。
+  - 候选实测：Fixed64 Q32.32 舍入/溢出/极值/除零黄金向量单测通过（`tests/Gsr.Attributes.UnitTests/Definitions/Fixed64GoldenVectorTests.cs`、`tests/Gsr.DeterminismTests/Rng/Fixed64Tests.cs`），全仓 5833 项测试通过。
+  - 兼容影响：公共契约固定使用 `Fixed64`；后续改变量程/舍入/序列化语义必须新 ADR 与迁移；空间/Field 保持独立量化声明。
+- **ADR-009 · 确定性 RNG（Proposed → Accepted）**
+  - 决策人/日期：项目负责人 JNinng / 2026-12-16；目标平台：Headless .NET 10。
+  - 业务约束：同输入/seed/状态回放一致、恢复续跑精确、Stream 按 Owner 隔离、无 `System.Random`。
+  - 候选实测：CORE-005 已知向量、种子派生向量、统计基本质量（100k 采样 chi-square 约 3.19 / 8.19）、Capture→Restore 1M 抽一致、Stream/World 隔离测试全部通过（`tests/Gsr.DeterminismTests/Rng/*Tests.cs`）。
+  - 兼容影响：保留 `AlgorithmId/Version`、`SeedDerivationId/Version`、四 `UInt64` 与 `DrawCount` 落档；替代算法必须保留旧版本实现并拒绝未知版本恢复。
+- **ADR-010 · 存档编码（Proposed → Accepted）**
+  - 决策人/日期：项目负责人 JNinng / 2026-12-16；目标平台：Headless .NET 10。
+  - 业务约束：显式 DTO/SchemaId/Version，不反射对象图，可审查与迁移，确定性编码。
+  - 候选实测：JsonSnapshotCodec SourceGen、SnapshotCaptureCoordinator、AtomicSnapshotStore、StagingWorldRestoreCoordinator、MigrationRegistry 测试通过；P0/P1/P2 Persistence/Field 基准报告通过（`benchmarks/reports/p*-summary.md`）。
+  - 兼容影响：首版保持 JSON SourceGen 编码与同一 Schema DTO 协议；若后续真实快照规模吞吐/体积不达标，另立 ADR 引入版本化二进制 codec，不改变领域 DTO API。
+- **ADR-011 · ECS 后端（Open → Accepted）**
+  - 决策人/日期：项目负责人 JNinng / 2026-12-16；目标平台：Headless .NET 10。
+  - 业务约束：公共 API 不泄漏供应商类型；结构变更屏障、确定性与 Snapshot 边界稳定；首版不引入第三方 ECS 依赖。
+  - 候选实测：自有 `IEntityStore`/`SoaEntityStore` 通过 Storage Contract 测试；优化后 `BENCH-ENTITY-001` P0/P1/P2 P95 为 5.722/4.552/16.358ms，均达标。
+  - 兼容影响：锁定首版自有 SoA；未来若需第三方 ECS Adapter，必须另立 ADR 并完成基准、许可证与 AOT 门禁 PoC。
+- **ADR-012 · Mod 脚本执行后端（Open → Accepted）**
+  - 决策人/日期：项目负责人 JNinng / 2026-12-16；目标平台：Headless .NET 10。
+  - 业务约束：不可信 Mod 不得获得进程内任意 C#/文件/网络权限；规则必须可静态校验与预算控制。
+  - 候选实测：MOD-001/002/003 的 Manifest/信任级别拒绝、安全点生命周期、L0/L1 受限 JSON DSL、攻击样例拒绝、能力/预算上下文与测试通过。
+  - 兼容影响：首版仅 L0/L1（L2/L3 明确拒绝）；未来开放 L2 需另立 ADR，优先评估 Wasm/WASI 并通过安全审计，不承诺 Lua/进程外方案。
+- **ADR-014 · 网络同步/回滚（Open → Accepted）**
+  - 决策人/日期：项目负责人 JNinng / 2026-12-16；目标平台：Headless .NET 10 单机无头。
+  - 业务约束：首版不承诺 lockstep 或 rollback netcode，避免把网络协议提前引入 Core。
+  - 候选实测：HOST-001/PERSIST-002/003/TEST-001 本地快照续跑、确定性重放与故障注入测试通过；无网络同步实现。
+  - 兼容影响：保留 InputLog/CommandJournal/SnapshotGeneration/Outbox 扩展点；网络同步作为未来独立 ADR 与 Integration，不得提前塞入 Core。
+- **ADR-015 · Schema 兼容窗口（Proposed → Accepted）**
+  - 决策人/日期：项目负责人 JNinng / 2026-12-16；目标平台：Headless .NET 10。
+  - 业务约束：旧档可审计升级、未知数据不丢失、兼容测试有限且可重复。
+  - 候选实测：PERSIST-004 连续 +1 migration、缺步骤/分支/环拒绝、OpaqueRecord 原样保留、未知 required 阻止激活与历史 fixture 测试通过；MigrationRegistry 已用于 PERSIST-003 恢复链路。
+  - 兼容影响：当前版本 + 上一个 minor 由自动化兼容测试覆盖；跨 major 需显式 Migration Package 与 Staging 升级；Schema 变更必须提供 +1 迁移步骤与 fixture。
+- **ADR-017 · 空间数值与量化（Proposed → Accepted）**
+  - 决策人/日期：项目负责人 JNinng / 2026-12-16；目标平台：Headless .NET 10。
+  - 业务约束：跨 frame 不直接比较、量化距离与排序确定性、距离平方不得溢出。
+  - 候选实测：SPAT-001 2D/3D、边界半径、UInt128 距离、StableId tie-break、跨 frame 拒绝、快照重建测试与 PROJ/AGRI/BENCH 基准通过。
+  - 兼容影响：`SpatialFrame` + Int64 量化坐标为权威坐标；double 仅非权威投影；大地图规模/导航基准若改变需另立 ADR。
+- **ADR-018 · 分区并行（Open → Accepted）**
+  - 决策人/日期：项目负责人 JNinng / 2026-12-16；目标平台：Headless .NET 10。
+  - 业务约束：首版单 World 单逻辑提交者，保证确定性提交与事务简化，不允许编码任务自行引入多写者。
+  - 候选实测：CORE-006/SCHED/DETERMINISM Harness 1/2/4/8 worker 一致、P0 基准全部通过；P1/P2 Rule 剩余提交路径瓶颈已在报告中记录。
+  - 兼容影响：如后续 profiling 证明单提交者成为瓶颈，先另立 ADR 做单进程多 Partition PoC（固定 partition id、跨区有序 mailbox、固定交换屏障、单一快照 generation）；多进程/多机不在当前承诺。

@@ -44,9 +44,8 @@ Measured on this machine with the committed benchmark harness (reports under `be
 
 ### Known Limitations and Compatibility Notes
 
-- OPEN ADRs remain open and Proposed ADRs remain proposed; the first release follows the documented recommended baselines without locking product decisions:
-  - Open: ADR-011 (ECS backend), ADR-012 (Mod script backend; L2/L3 disabled), ADR-014 (network sync/rollback; not supported), ADR-018 (partitioning; single world/single logical committer).
-  - Proposed: ADR-008 (Fixed64), ADR-009 (RNG), ADR-010 (JSON encoding), ADR-015 (schema compatibility window; first version implements contiguous +1 migrations), ADR-017 (spatial quantization/frame).
+- All first-release ADRs are now `Accepted` (2026-12-16) on the documented recommended baselines; future changes require new ADRs:
+  - ADR-008 Fixed64 Q32.32; ADR-009 `xoshiro256**` v1 + SplitMix64; ADR-010 JSON Source Generator as first-version encoding (binary codec only via a new ADR); ADR-011 own `IEntityStore`/SoA backend; ADR-012 L0/L1 Mod content only (L2/L3 disabled); ADR-014 no network sync/rollback protocol; ADR-015 current + previous minor compatibility window with contiguous +1 migrations; ADR-017 `SpatialFrame` + Int64 quantized coordinates (double only for non-authoritative projection); ADR-018 single world/single logical committer.
 - Determinism is claimed for `LocalDeterministic` only; cross-platform bitwise determinism is not guaranteed.
 - Host snapshot integration currently covers core world state (time domains, RNG, timer, event queue, tick/seed/identity); domain snapshot participants are bridged through their own contracts/adapters in composition.
 - HOST-001 and domain snapshot DTOs keep explicit schema/version boundaries; domain snapshot participants are not all wired into the Host composition root.

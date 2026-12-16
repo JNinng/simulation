@@ -1,0 +1,277 @@
+{
+  "schemaVersion": 1,
+  "tool": "Gsr.Benchmarks",
+  "toolVersion": "gsr-benchmarks-1.0.0",
+  "runtimeVersion": "gsr-benchmarks-1.0.0",
+  "contentSetHash": "sha256:9a17b1a2f95dfde592f7caa6a3beb7295b009f22241da2ea15821d16babf2b65",
+  "determinismProfile": "gsr.local-deterministic.v1",
+  "machine": {
+    "machineName": "DESKTOP-28R2IA5",
+    "osDescription": "Microsoft Windows 10.0.18363",
+    "osArchitecture": "X64",
+    "processArchitecture": "X64",
+    "processorCount": 28,
+    "processorIdentifier": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+    "dotNetRuntimeVersion": ".NET 10.0.16",
+    "gcMode": "Workstation",
+    "totalAvailableMemoryBytes": 34112933888,
+    "processWorkingSetBytes": 24477696
+  },
+  "timestampUtc": "2026-12-16T00:40:44.0208813\u002B00:00",
+  "commandLine": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.EndToEnd\\bin\\Release\\net10.0\\Gsr.Benchmarks.EndToEnd.dll --profile p2 --output benchmarks/reports/p2-endtoend.json --baseline benchmarks/reports/baseline-p2-endtoend.json",
+  "exitCode": 0,
+  "scenarios": [
+    {
+      "benchmarkId": "BENCH-E2E-001",
+      "scenario": "Scaled Fire-to-Fertility E2E: combat -\u003E rule -\u003E agriculture -\u003E season timer -\u003E event queue -\u003E crop quality",
+      "profile": "p2",
+      "seed": 24301,
+      "datasetHash": "sha256:53bbc835a4faf0bb87aa030d1aaaddd93bf1de586dbda108f5a8f4b5fca947fa",
+      "runtimeVersion": "gsr-benchmarks-1.0.0",
+      "contentSetHash": "sha256:9a17b1a2f95dfde592f7caa6a3beb7295b009f22241da2ea15821d16babf2b65",
+      "determinismProfile": "gsr.local-deterministic.v1",
+      "status": "COMPLETED",
+      "machine": {
+        "machineName": "DESKTOP-28R2IA5",
+        "osDescription": "Microsoft Windows 10.0.18363",
+        "osArchitecture": "X64",
+        "processArchitecture": "X64",
+        "processorCount": 28,
+        "processorIdentifier": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+        "dotNetRuntimeVersion": ".NET 10.0.16",
+        "gcMode": "Workstation",
+        "totalAvailableMemoryBytes": 34112933888,
+        "processWorkingSetBytes": 24477696
+      },
+      "timestampUtc": "2026-12-16T00:40:44.0208813\u002B00:00",
+      "reproduceCommand": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.EndToEnd\\bin\\Release\\net10.0\\Gsr.Benchmarks.EndToEnd.dll --profile p2 --output benchmarks/reports/p2-endtoend.json --baseline benchmarks/reports/baseline-p2-endtoend.json",
+      "tickCount": 3,
+      "warmupIterations": 1,
+      "measureIterations": 3,
+      "latency": {
+        "p50Ms": 74.1491,
+        "p95Ms": 95.0667,
+        "p99Ms": 95.0667,
+        "maxMs": 95.0667,
+        "minMs": 70.3224,
+        "meanMs": 79.84606666666666,
+        "sampleCount": 3
+      },
+      "perStage": [
+        {
+          "stage": "snapshot_reset_restore",
+          "latency": {
+            "p50Ms": 29.1281,
+            "p95Ms": 40.1104,
+            "p99Ms": 40.1104,
+            "maxMs": 40.1104,
+            "minMs": 28.9409,
+            "meanMs": 32.72646666666667,
+            "sampleCount": 3
+          },
+          "count": 192,
+          "notes": "LoadSnapshot per world from fixed initial snapshot; excluded from script latency budget"
+        },
+        {
+          "stage": "timer_schedule",
+          "latency": {
+            "p50Ms": 0.0809,
+            "p95Ms": 0.1135,
+            "p99Ms": 0.1135,
+            "maxMs": 0.1135,
+            "minMs": 0.0698,
+            "meanMs": 0.08806666666666667,
+            "sampleCount": 3
+          },
+          "count": 128,
+          "notes": "TimerService schedule of season and far timers"
+        },
+        {
+          "stage": "damage_combat_rule_agriculture",
+          "latency": {
+            "p50Ms": 69.1868,
+            "p95Ms": 85.4722,
+            "p99Ms": 85.4722,
+            "maxMs": 85.4722,
+            "minMs": 65.3725,
+            "meanMs": 73.34383333333334,
+            "sampleCount": 3
+          },
+          "count": 1536,
+          "notes": "DeliverDamage: combat pipeline -\u003E rule -\u003E spatial targets -\u003E soil commands -\u003E commit"
+        },
+        {
+          "stage": "timer_pop_due",
+          "latency": {
+            "p50Ms": 0.0311,
+            "p95Ms": 0.0417,
+            "p99Ms": 0.0417,
+            "maxMs": 0.0417,
+            "minMs": 0.0307,
+            "meanMs": 0.0345,
+            "sampleCount": 3
+          },
+          "count": 64,
+          "notes": "TimerService.PopDue for same-bucket season timers"
+        },
+        {
+          "stage": "event_queue_publish",
+          "latency": {
+            "p50Ms": 0.0743,
+            "p95Ms": 0.097,
+            "p99Ms": 0.097,
+            "maxMs": 0.097,
+            "minMs": 0.0642,
+            "meanMs": 0.0785,
+            "sampleCount": 3
+          },
+          "count": 64,
+          "notes": "ReserveCapacity \u002B Publish into BoundedEventQueue"
+        },
+        {
+          "stage": "event_queue_dequeue",
+          "latency": {
+            "p50Ms": 0.0154,
+            "p95Ms": 0.0194,
+            "p99Ms": 0.0194,
+            "maxMs": 0.0194,
+            "minMs": 0.0153,
+            "meanMs": 0.0167,
+            "sampleCount": 3
+          },
+          "count": 64,
+          "notes": "DequeueBatch causal round 0"
+        },
+        {
+          "stage": "season_boundary_crop",
+          "latency": {
+            "p50Ms": 4.7688,
+            "p95Ms": 9.3223,
+            "p99Ms": 9.3223,
+            "maxMs": 9.3223,
+            "minMs": 4.7606,
+            "meanMs": 6.2839,
+            "sampleCount": 3
+          },
+          "count": 64,
+          "notes": "ProcessSeasonBoundary: calendar season event -\u003E crop processing commands -\u003E crop quality"
+        }
+      ],
+      "metrics": {
+        "entityCount": 0,
+        "activeEntityCount": 0,
+        "queryCount": 0,
+        "queryMatchCount": 0,
+        "structuralOps": 0,
+        "componentUpdates": 0,
+        "eventCount": 2048,
+        "eventEnqueued": 0,
+        "eventDequeued": 0,
+        "eventBackpressureRejections": 0,
+        "causalRounds": 0,
+        "eventsPerSecond": 0,
+        "queueBacklog": 0,
+        "queueBacklogPeak": 64,
+        "timerCount": 128,
+        "timerScheduled": 128,
+        "timerDue": 64,
+        "timerPending": 64,
+        "timerOrphans": 0,
+        "timerCatchUpEmissions": 0,
+        "timerCoalesceEmissions": 0,
+        "ruleInstanceCount": 64,
+        "rulePlanCount": 64,
+        "ruleWakeupCount": 512,
+        "ruleConditionHit": 0,
+        "ruleConditionMiss": 0,
+        "ruleTargetCount": 0,
+        "ruleCommandCount": 512,
+        "ruleBudgetRejections": 0,
+        "modifierCount": 0,
+        "attributeDefinitionCount": 0,
+        "attributeEvaluationCount": 0,
+        "attributeDerivedDepth": 0,
+        "attributeDerivedFanout": 0,
+        "attributeExplainOnCount": 0,
+        "relationEdgeCount": 0,
+        "relationQueryCount": 0,
+        "relationMutationCount": 0,
+        "fieldChunkCount": 0,
+        "fieldCellCount": 0,
+        "fieldDirtyChunkCount": 0,
+        "fieldReadCount": 0,
+        "fieldWriteCount": 0,
+        "fieldSnapshotCount": 0,
+        "commandProposed": 1088,
+        "commandCommitted": 1088,
+        "commandRejected": 0,
+        "commandConflict": 0,
+        "worldCount": 64,
+        "plotCount": 128,
+        "damageEventCount": 512,
+        "seasonEventCount": 64,
+        "cropQualityCount": 128,
+        "migrationCount": 0,
+        "snapshotBytes": 0,
+        "snapshotChunkCount": 0,
+        "snapshotEncodeMs": 0,
+        "snapshotWriteMs": 0,
+        "snapshotReadMs": 0,
+        "snapshotRestoreMs": 0,
+        "ownedResourceActive": 0,
+        "ownedResourceOrphans": 0
+      },
+      "gc": {
+        "gen0Collections": 9,
+        "gen1Collections": 2,
+        "gen2Collections": 1,
+        "allocatedBytesTotal": 149912616,
+        "allocatedBytesPerOp": 49970872,
+        "allocatedBytesPerTick": 49970872,
+        "heapBytesBefore": 17188208,
+        "heapBytesAfter": 16665080,
+        "workingSetBytesBefore": 61861888,
+        "workingSetBytesAfter": 75780096,
+        "retainedBytesDelta": -523128,
+        "memorySlopeBytesPerTick": -712028,
+        "gcPauseMsDelta": 21.308,
+        "memorySampleCount": 3
+      },
+      "budget": {
+        "status": 1,
+        "statusText": "PASS",
+        "budgetMs": 100,
+        "budgetP99Ms": 0,
+        "reason": "P2 5-10Hz budget requires P95 \u003C 100.0 ms; measured P95=95.067 ms, P99=95.067 ms, max=95.067 ms.",
+        "bottleneck": "Illustrative scaled E2E script cycle across all worlds; hot path is repeated rule evaluation, spatial target resolution, soil transactions, and crop season settlement per world.",
+        "optimizationSuggestions": [
+          "Batch seasonal crop processing across plots instead of per-world handler chains",
+          "Reuse spatial query results across repeated fire events on the same target in a tick",
+          "Parallelize independent worlds only after preserving single-writer per-world determinism"
+        ]
+      },
+      "baseline": {
+        "available": false,
+        "established": true,
+        "baselinePath": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\reports\\baseline-p2-endtoend.json",
+        "baselineDatasetHash": "",
+        "currentDatasetHash": "sha256:53bbc835a4faf0bb87aa030d1aaaddd93bf1de586dbda108f5a8f4b5fca947fa",
+        "medianDeltaPercent": 0,
+        "p95DeltaPercent": 0,
+        "p99DeltaPercent": 0,
+        "exceededThreshold": false,
+        "notes": "No prior baseline report was present; this run establishes the baseline."
+      },
+      "notes": [
+        "Each world is restored from a fixed initial snapshot before every iteration; reset restore latency is reported separately and excluded from script latency.",
+        "Damage delivery runs the real FireToFertilityScenario DeliverDamage chain; season boundaries are triggered through real TimerService timers and routed through a real BoundedEventQueue.",
+        "Metric counts (events, plots, crops, commands, timers due, queue peak) are from the final measured script cycle."
+      ],
+      "limitations": [
+        "FireToFertilityScenario fixes two plots per world; scale is achieved by composing independent worlds, each with its own world identity, rule instance, plots and timers.",
+        "Primary latency measures one complete script cycle across all worlds (all damage packets plus season boundary), not a single 16.7ms tick; comparison with P0/P1/P2 tick budgets is therefore conservative.",
+        "The sample scenario class does not expose per-stage instrumentation; stage boundaries are measured around its public methods plus timer/queue stages."
+      ]
+    }
+  ]
+}

@@ -8,6 +8,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Gsr.Benchmarks.Core/Harness/*.cs" Link="Harness/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/Gsr.Abstractions/Gsr.Abstractions.csproj" />
     <ProjectReference Include="../../src/Gsr.Runtime/Gsr.Runtime.csproj" />
     <ProjectReference Include="../../src/Gsr.Rules.Abstractions/Gsr.Rules.Abstractions.csproj" />
@@ -15,10 +19,6 @@
     <ProjectReference Include="../../src/Gsr.Attributes/Gsr.Attributes.csproj" />
     <ProjectReference Include="../../src/Gsr.Events/Gsr.Events.csproj" />
     <ProjectReference Include="../../src/Gsr.Time/Gsr.Time.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="BenchmarkDotNet" />
   </ItemGroup>
 
 </Project>

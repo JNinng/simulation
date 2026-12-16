@@ -1,0 +1,249 @@
+{
+  "schemaVersion": 1,
+  "tool": "Gsr.Benchmarks",
+  "toolVersion": "gsr-benchmarks-1.0.0",
+  "runtimeVersion": "gsr-benchmarks-1.0.0",
+  "contentSetHash": "sha256:9a17b1a2f95dfde592f7caa6a3beb7295b009f22241da2ea15821d16babf2b65",
+  "determinismProfile": "gsr.local-deterministic.v1",
+  "machine": {
+    "machineName": "DESKTOP-28R2IA5",
+    "osDescription": "Microsoft Windows 10.0.18363",
+    "osArchitecture": "X64",
+    "processArchitecture": "X64",
+    "processorCount": 28,
+    "processorIdentifier": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+    "dotNetRuntimeVersion": ".NET 10.0.16",
+    "gcMode": "Workstation",
+    "totalAvailableMemoryBytes": 34112933888,
+    "processWorkingSetBytes": 24424448
+  },
+  "timestampUtc": "2026-12-16T00:43:47.1921446\u002B00:00",
+  "commandLine": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.EndToEnd\\bin\\Release\\net10.0\\Gsr.Benchmarks.EndToEnd.dll --profile soak --output benchmarks/reports/longrun-soak.json --baseline benchmarks/reports/baseline-longrun-soak.json --update-baseline",
+  "exitCode": 0,
+  "scenarios": [
+    {
+      "benchmarkId": "BENCH-LONGRUN-001",
+      "scenario": "Long-run mixed soak: Soa entities, events, timers, attributes, field chunks, owned resources",
+      "profile": "soak",
+      "seed": 24301,
+      "datasetHash": "sha256:840b4d18e5f5051f464a7150948e0682e126dff084bff9e9437a6a49e32a850a",
+      "runtimeVersion": "gsr-benchmarks-1.0.0",
+      "contentSetHash": "sha256:9a17b1a2f95dfde592f7caa6a3beb7295b009f22241da2ea15821d16babf2b65",
+      "determinismProfile": "gsr.local-deterministic.v1",
+      "status": "COMPLETED",
+      "machine": {
+        "machineName": "DESKTOP-28R2IA5",
+        "osDescription": "Microsoft Windows 10.0.18363",
+        "osArchitecture": "X64",
+        "processArchitecture": "X64",
+        "processorCount": 28,
+        "processorIdentifier": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+        "dotNetRuntimeVersion": ".NET 10.0.16",
+        "gcMode": "Workstation",
+        "totalAvailableMemoryBytes": 34112933888,
+        "processWorkingSetBytes": 24424448
+      },
+      "timestampUtc": "2026-12-16T00:43:47.1921446\u002B00:00",
+      "reproduceCommand": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\Gsr.Benchmarks.EndToEnd\\bin\\Release\\net10.0\\Gsr.Benchmarks.EndToEnd.dll --profile soak --output benchmarks/reports/longrun-soak.json --baseline benchmarks/reports/baseline-longrun-soak.json --update-baseline",
+      "tickCount": 1000000,
+      "warmupIterations": 0,
+      "measureIterations": 1000000,
+      "latency": {
+        "p50Ms": 0.0011,
+        "p95Ms": 0.0059,
+        "p99Ms": 0.0214,
+        "maxMs": 12.7136,
+        "minMs": 0.001,
+        "meanMs": 0.002188582200004949,
+        "sampleCount": 1000000
+      },
+      "perStage": [
+        {
+          "stage": "tick_total",
+          "latency": {
+            "p50Ms": 0.0011,
+            "p95Ms": 0.0059,
+            "p99Ms": 0.0214,
+            "maxMs": 12.7136,
+            "minMs": 0.001,
+            "meanMs": 0.002188582200004949,
+            "sampleCount": 1000000
+          },
+          "count": 1000000,
+          "notes": "full mixed soak tick loop"
+        },
+        {
+          "stage": "entity_query",
+          "latency": {
+            "p50Ms": 0.0186,
+            "p95Ms": 0.1306,
+            "p99Ms": 0.1577,
+            "maxMs": 4.3271,
+            "minMs": 0.016,
+            "meanMs": 0.0378559699999999,
+            "sampleCount": 10000
+          },
+          "count": 10000,
+          "notes": "every 100 ticks"
+        },
+        {
+          "stage": "attribute_eval",
+          "latency": {
+            "p50Ms": 0.0045,
+            "p95Ms": 0.022,
+            "p99Ms": 0.0284,
+            "maxMs": 8.2092,
+            "minMs": 0.0021,
+            "meanMs": 0.00875315999999998,
+            "sampleCount": 10000
+          },
+          "count": 10000,
+          "notes": "every 100 ticks"
+        },
+        {
+          "stage": "field_update",
+          "latency": {
+            "p50Ms": 0.0017,
+            "p95Ms": 0.0069,
+            "p99Ms": 0.0111,
+            "maxMs": 7.6687,
+            "minMs": 0.0004,
+            "meanMs": 0.006590299999999997,
+            "sampleCount": 2000
+          },
+          "count": 2000,
+          "notes": "every 500 ticks"
+        },
+        {
+          "stage": "owned_resource_churn",
+          "latency": {
+            "p50Ms": 0.0004,
+            "p95Ms": 0.0035,
+            "p99Ms": 0.0054,
+            "maxMs": 2.896,
+            "minMs": 0.0001,
+            "meanMs": 0.003919199999999999,
+            "sampleCount": 1000
+          },
+          "count": 2000,
+          "notes": "add\u002Bremove every 1000 ticks"
+        }
+      ],
+      "metrics": {
+        "entityCount": 512,
+        "activeEntityCount": 16,
+        "queryCount": 10000,
+        "queryMatchCount": 5120000,
+        "structuralOps": 0,
+        "componentUpdates": 32000000,
+        "eventCount": 1000000,
+        "eventEnqueued": 1000000,
+        "eventDequeued": 1000000,
+        "eventBackpressureRejections": 0,
+        "causalRounds": 0,
+        "eventsPerSecond": 0,
+        "queueBacklog": 0,
+        "queueBacklogPeak": 1,
+        "timerCount": 4,
+        "timerScheduled": 4,
+        "timerDue": 131003,
+        "timerPending": 4,
+        "timerOrphans": 0,
+        "timerCatchUpEmissions": 0,
+        "timerCoalesceEmissions": 0,
+        "ruleInstanceCount": 0,
+        "rulePlanCount": 0,
+        "ruleWakeupCount": 0,
+        "ruleConditionHit": 0,
+        "ruleConditionMiss": 0,
+        "ruleTargetCount": 0,
+        "ruleCommandCount": 0,
+        "ruleBudgetRejections": 0,
+        "modifierCount": 1,
+        "attributeDefinitionCount": 0,
+        "attributeEvaluationCount": 10000,
+        "attributeDerivedDepth": 0,
+        "attributeDerivedFanout": 0,
+        "attributeExplainOnCount": 0,
+        "relationEdgeCount": 0,
+        "relationQueryCount": 0,
+        "relationMutationCount": 0,
+        "fieldChunkCount": 1,
+        "fieldCellCount": 0,
+        "fieldDirtyChunkCount": 1,
+        "fieldReadCount": 2000,
+        "fieldWriteCount": 2000,
+        "fieldSnapshotCount": 0,
+        "commandProposed": 0,
+        "commandCommitted": 0,
+        "commandRejected": 0,
+        "commandConflict": 0,
+        "worldCount": 0,
+        "plotCount": 0,
+        "damageEventCount": 0,
+        "seasonEventCount": 0,
+        "cropQualityCount": 0,
+        "migrationCount": 0,
+        "snapshotBytes": 0,
+        "snapshotChunkCount": 0,
+        "snapshotEncodeMs": 0,
+        "snapshotWriteMs": 0,
+        "snapshotReadMs": 0,
+        "snapshotRestoreMs": 0,
+        "ownedResourceActive": 0,
+        "ownedResourceOrphans": 0
+      },
+      "gc": {
+        "gen0Collections": 116,
+        "gen1Collections": 2,
+        "gen2Collections": 2,
+        "allocatedBytesTotal": 1974190384,
+        "allocatedBytesPerOp": 1974.190384,
+        "allocatedBytesPerTick": 1974.190384,
+        "heapBytesBefore": 8395912,
+        "heapBytesAfter": 8731584,
+        "workingSetBytesBefore": 28610560,
+        "workingSetBytesAfter": 66895872,
+        "retainedBytesDelta": 335672,
+        "memorySlopeBytesPerTick": 0.7288775169978765,
+        "gcPauseMsDelta": 7.38,
+        "memorySampleCount": 501
+      },
+      "budget": {
+        "status": 1,
+        "statusText": "PASS",
+        "budgetMs": 64,
+        "budgetP99Ms": 0,
+        "reason": "Soak checks: ticks=1000000; queueDrained=True; timerPending=4/4; timerOrphans=0; ownedResourceOrphans=0; heapSlope=0.728878 bytes/tick (limit 64.0); retainedDelta=335672 bytes.",
+        "bottleneck": "Heap slope measures steady-state GC heap growth; any positive slope above the limit indicates retained allocation or resource accumulation.",
+        "optimizationSuggestions": [
+          "Check timer seen-id tombstones, event idempotency caches and owned-resource indexes for unbounded growth",
+          "Verify long-lived queues and caches evict or bound entries"
+        ]
+      },
+      "baseline": {
+        "available": true,
+        "established": false,
+        "baselinePath": "F:\\App\\project\\CSharp\\simulation\\benchmarks\\reports\\baseline-longrun-soak.json",
+        "baselineDatasetHash": "sha256:840b4d18e5f5051f464a7150948e0682e126dff084bff9e9437a6a49e32a850a",
+        "currentDatasetHash": "sha256:840b4d18e5f5051f464a7150948e0682e126dff084bff9e9437a6a49e32a850a",
+        "medianDeltaPercent": 0,
+        "p95DeltaPercent": -1.6666666666666712,
+        "p99DeltaPercent": -4.035874439461891,
+        "exceededThreshold": false,
+        "notes": ""
+      },
+      "notes": [
+        "Each tick updates 16 active entities, round-trips one event through BoundedEventQueue, drains due timers, and periodically exercises queries, attributes, field chunks and owned resources.",
+        "Timer pending count and owned-resource ledger are checked after the run for orphans; event queue must drain to zero.",
+        "Memory slope is computed by linear regression over heap samples from the second half of the run after a full collection before and after measurement.",
+        "RetainedBytesDelta includes benchmark-owned measurement buffers (stage latency recorders and slope samples) and runtime caches in addition to simulation state; the steady-state slope is the primary leak signal."
+      ],
+      "limitations": [
+        "Default soak profile targets 1,000,000 ticks; use --ticks to run shorter smoke durations.",
+        "Soak workload is intentionally lightweight per tick so 1M ticks complete in a bounded single-process run; it is not a substitute for P0/P1/P2 scenario latency budgets.",
+        "GcPauseMsDelta includes the explicit full collections performed for retained-memory measurement."
+      ]
+    }
+  ]
+}

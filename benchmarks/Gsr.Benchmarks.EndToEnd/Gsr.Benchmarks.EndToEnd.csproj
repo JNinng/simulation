@@ -8,6 +8,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Gsr.Benchmarks.Core/Harness/*.cs" Link="Harness/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/Gsr.Host.Headless/Gsr.Host.Headless.csproj" />
     <ProjectReference Include="../../src/Gsr.Integrations.CombatAgriculture/Gsr.Integrations.CombatAgriculture.csproj" />
     <ProjectReference Include="../../src/Gsr.Domains.Combat/Gsr.Domains.Combat.csproj" />
@@ -17,10 +21,14 @@
     <ProjectReference Include="../../src/Gsr.Rules.Runtime/Gsr.Rules.Runtime.csproj" />
     <ProjectReference Include="../../src/Gsr.Persistence.Json/Gsr.Persistence.Json.csproj" />
     <ProjectReference Include="../../src/Gsr.Events/Gsr.Events.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="BenchmarkDotNet" />
+    <ProjectReference Include="../../src/Gsr.Abstractions/Gsr.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Gsr.Runtime/Gsr.Runtime.csproj" />
+    <ProjectReference Include="../../src/Gsr.Storage.Abstractions/Gsr.Storage.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Gsr.Storage.Soa/Gsr.Storage.Soa.csproj" />
+    <ProjectReference Include="../../src/Gsr.Time/Gsr.Time.csproj" />
+    <ProjectReference Include="../../src/Gsr.Attributes/Gsr.Attributes.csproj" />
+    <ProjectReference Include="../../src/Gsr.Fields/Gsr.Fields.csproj" />
+    <ProjectReference Include="../../samples/Gsr.Sample.FireToFertility/Gsr.Sample.FireToFertility.csproj" />
   </ItemGroup>
 
 </Project>

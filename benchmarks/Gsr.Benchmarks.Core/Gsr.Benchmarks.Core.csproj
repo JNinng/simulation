@@ -15,10 +15,7 @@
     <ProjectReference Include="../../src/Gsr.Time/Gsr.Time.csproj" />
     <ProjectReference Include="../../src/Gsr.Scheduling/Gsr.Scheduling.csproj" />
     <ProjectReference Include="../../src/Gsr.Events/Gsr.Events.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="BenchmarkDotNet" />
+    <ProjectReference Include="../../src/Gsr.Relations/Gsr.Relations.csproj" />
   </ItemGroup>
 
 </Project>

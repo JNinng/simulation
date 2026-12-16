@@ -143,6 +143,92 @@ public sealed record RuleActionCommandSource(
     ActionKindId ActionKind,
     ObjectRef Target);
 
+/// <summary>One planned action of an evaluation: its ordinal, kind, target, and the commands its provider built.</summary>
+internal readonly struct RulePlannedAction
+{
+    public RulePlannedAction(
+        int actionOrdinal,
+        ActionKindId kind,
+        ObjectRef target,
+        ICommand[] commands)
+    {
+        ActionOrdinal = actionOrdinal;
+        Kind = kind;
+        Target = target;
+        Commands = commands;
+    }
+
+    public int ActionOrdinal { get; }
+
+    public ActionKindId Kind { get; }
+
+    public ObjectRef Target { get; }
+
+    public ICommand[] Commands { get; }
+}
+
+/// <summary>
+/// Command sources of an evaluator-built batch. Command at index <c>i</c> of the batch belongs to the planned
+/// action that produced it, so sources are materialized from the planned actions only when something reads them.
+/// </summary>
+internal sealed class LazyCommandSourceList : IReadOnlyList<RuleActionCommandSource>
+{
+    private readonly RulePlannedAction[] _actions;
+    private readonly int _actionCount;
+    private RuleActionCommandSource?[]? _sources;
+
+    public LazyCommandSourceList(RulePlannedAction[] actions, int actionCount, int commandCount)
+    {
+        _actions = actions;
+        _actionCount = actionCount;
+        Count = commandCount;
+    }
+
+    public int Count { get; }
+
+    public RuleActionCommandSource this[int index]
+    {
+        get
+        {
+            if ((uint)index >= (uint)Count)
+            {
+                throw new ArgumentOutOfRangeException(nameof(index));
+            }
+
+            RuleActionCommandSource?[] sources = _sources ??= new RuleActionCommandSource?[Count];
+            return sources[index] ??= Materialize(index);
+        }
+    }
+
+    private RuleActionCommandSource Materialize(int index)
+    {
+        int remaining = index;
+        for (int actionIndex = 0; actionIndex < _actionCount; actionIndex++)
+        {
+            RulePlannedAction action = _actions[actionIndex];
+            int commandCount = action.Commands.Length;
+            if (remaining < commandCount)
+            {
+                return new RuleActionCommandSource(index, action.ActionOrdinal, action.Kind, action.Target);
+            }
+
+            remaining -= commandCount;
+        }
+
+        throw new InvalidOperationException("Planned actions do not cover every command of the action batch.");
+    }
+
+    public IEnumerator<RuleActionCommandSource> GetEnumerator()
+    {
+        for (int index = 0; index < Count; index++)
+        {
+            yield return this[index];
+        }
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
 /// <summary>Static budget limits and consumed counts recorded on one action batch for diagnostics and tests.</summary>
 public sealed record RuleActionBatchBudget(
     int InstructionCap,
@@ -190,7 +276,7 @@ public sealed record RuleActionBatch(
         CopyList(ResourceIntents, EmptyResourceIntents);
     private readonly StableId _batchId = BatchId;
     private readonly string _idempotencyKey = IdempotencyKey;
-    private readonly IReadOnlyList<RuleActionCommandSource>? _commandSources = EmptyCommandSources;
+    private IReadOnlyList<RuleActionCommandSource>? _commandSources = EmptyCommandSources;
     private string _batchHash = string.Empty;
     private bool _batchHashPending;
     private bool _batchIdPending;
@@ -198,6 +284,8 @@ public sealed record RuleActionBatch(
     private ulong _batchIdOrdinal;
     private bool _idempotencyKeyPending;
     private long _idempotencyActivationCount;
+    private readonly long _expectedInstanceVersion = ExpectedInstanceVersion;
+    private RuleInstanceRecord? _expectedInstanceVersionSource;
 
     public StableId BatchId
     {
@@ -221,6 +309,45 @@ public sealed record RuleActionBatch(
             _idempotencyKey = value;
             _idempotencyKeyPending = false;
         }
+    }
+
+    /// <summary>
+    /// Instance CAS version token carried by the batch. A batch built by the rule evaluator derives it lazily from
+    /// the source instance record, so evaluation only pays for the token when a consumer reads it.
+    /// </summary>
+    public long ExpectedInstanceVersion
+    {
+        get => _expectedInstanceVersionSource is null
+            ? _expectedInstanceVersion
+            : ComputeInstanceVersion(_expectedInstanceVersionSource);
+        init
+        {
+            _expectedInstanceVersion = value;
+            _expectedInstanceVersionSource = null;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void MarkExpectedInstanceVersionPending(RuleInstanceRecord source)
+    {
+        _expectedInstanceVersionSource = source;
+    }
+
+    /// <summary>
+    /// True while the token is still derived lazily from <paramref name="instance"/> itself, in which case it equals
+    /// <see cref="ComputeInstanceVersion"/> of that record by construction.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal bool DerivesExpectedInstanceVersionFrom(RuleInstanceRecord instance)
+    {
+        return ReferenceEquals(_expectedInstanceVersionSource, instance);
+    }
+
+    /// <summary>Makes the command sources derive lazily from the actions planned by the evaluator.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void MarkCommandSourcesPending(RulePlannedAction[] actions, int actionCount, int commandCount)
+    {
+        _commandSources = new LazyCommandSourceList(actions, actionCount, commandCount);
     }
 
     public IReadOnlyList<ICommand> Commands
@@ -1091,19 +1218,7 @@ public static class RuleActionBatchValidator
         in RuleEvaluationContext context,
         long tick)
     {
-        return ValidateCore(batch, instance, plan, context, tick, null);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    internal static RuleActionBatchValidationResult ValidateWithVersion(
-        RuleActionBatch? batch,
-        RuleInstanceRecord? instance,
-        CompiledRulePlan? plan,
-        in RuleEvaluationContext context,
-        long tick,
-        long expectedInstanceVersion)
-    {
-        return ValidateCore(batch, instance, plan, context, tick, expectedInstanceVersion);
+        return ValidateCore(batch, instance, plan, context, tick);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -1112,8 +1227,7 @@ public static class RuleActionBatchValidator
         RuleInstanceRecord? instance,
         CompiledRulePlan? plan,
         in RuleEvaluationContext context,
-        long tick,
-        long? expectedInstanceVersion)
+        long tick)
     {
         if (tick < 0)
         {
@@ -1165,8 +1279,9 @@ public static class RuleActionBatchValidator
                 "Compiled rule plan hash is empty.", "/plan/planHash");
         }
 
-        long expectedVersion = expectedInstanceVersion ?? RuleActionBatch.ComputeInstanceVersion(instance);
-        if (batch.ExpectedInstanceVersion != expectedVersion)
+        // A token derived from this very record equals its recomputation, so the comparison cannot fail.
+        if (!batch.DerivesExpectedInstanceVersionFrom(instance) &&
+            batch.ExpectedInstanceVersion != RuleActionBatch.ComputeInstanceVersion(instance))
         {
             return Failure(ErrorCode.ConcurrencyConflict,
                 RuleExecutionDiagnosticCodes.BatchInstanceVersionMismatch,
@@ -1212,18 +1327,20 @@ public static class RuleActionBatchValidator
                 commandsValidation.Error.Message, "/batch/commands");
         }
 
-        if (batch.CommandSources.Count > 0)
+        // Evaluator-built batches map every command to a validated planned action, so these checks hold by construction.
+        IReadOnlyList<RuleActionCommandSource> commandSources = batch.CommandSources;
+        if (commandSources is not LazyCommandSourceList && commandSources.Count > 0)
         {
-            if (batch.CommandSources.Count != batch.Commands.Count)
+            if (commandSources.Count != batch.Commands.Count)
             {
                 return Failure(ErrorCode.ValidationFailed,
                     RuleExecutionDiagnosticCodes.BatchCommandSourcesInvalid,
                     "Action batch command source count does not match the command count.", "/batch/commandSources");
             }
 
-            for (int index = 0; index < batch.CommandSources.Count; index++)
+            for (int index = 0; index < commandSources.Count; index++)
             {
-                RuleActionCommandSource? source = batch.CommandSources[index];
+                RuleActionCommandSource? source = commandSources[index];
                 if (source is null ||
                     source.CommandOrdinal != index ||
                     source.ActionOrdinal < 0 ||

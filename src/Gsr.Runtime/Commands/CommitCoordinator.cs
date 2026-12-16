@@ -61,12 +61,25 @@ public interface ICommandVersionSource
 /// </summary>
 public sealed class CommitCoordinator : ICommitCoordinator
 {
+    /// <summary>
+    /// Buffer lists up to this size are checked for duplicates pairwise; larger lists allocate hash sets so
+    /// validation stays linear instead of quadratic.
+    /// </summary>
+    private const int PairwiseDuplicateLimit = 16;
+
+    private static readonly IReadOnlyList<CommandResult> EmptyResults =
+        Array.AsReadOnly(Array.Empty<CommandResult>());
+
+    private static readonly IReadOnlyList<EventId> EmptyPublishedEvents =
+        Array.AsReadOnly(Array.Empty<EventId>());
+
     private readonly WorldId _worldId;
     private readonly CommandHandlerRegistry _handlers;
     private readonly ICommandEnvelopeProvider _envelopes;
     private readonly ICommandIdempotencyCache _idempotencyCache;
     private readonly ICommandVersionSource? _versionSource;
     private readonly CommitCoordinatorOptions _options;
+    private CommandContext? _lastContext;
 
     public CommitCoordinator(
         WorldId worldId,
@@ -106,17 +119,27 @@ public sealed class CommitCoordinator : ICommitCoordinator
             throw new ArgumentNullException(nameof(buffers));
         }
 
-        List<IntentBuffer> orderedBuffers = ValidateAndOrderBuffers(buffers);
-        List<FrozenIntentBuffer> frozenBuffers = FreezeBuffers(orderedBuffers);
-        List<MergedCommand> merged = MergeBuffers(tick, frozenBuffers);
-        merged.Sort(MergedCommandComparer.Instance);
+        IntentBuffer[] orderedBuffers = ValidateAndOrderBuffers(buffers);
+        IReadOnlyList<ICommand>[] frozen = FreezeBuffers(orderedBuffers);
+        MergedCommand[] merged = MergeBuffers(tick, orderedBuffers, frozen);
+        int commandCount = merged.Length;
+        if (commandCount == 0)
+        {
+            return new CommitBatchResult(tick, 0, 0, EmptyResults, EmptyPublishedEvents);
+        }
 
-        List<CommandResult> results = new(merged.Count);
-        List<EventId> publishedEvents = new();
+        // Commands of one buffer are already ordered by local sequence, so only a merge of several buffers needs a sort.
+        if (orderedBuffers.Length > 1)
+        {
+            Array.Sort(merged, MergedCommandComparer.Instance);
+        }
+
+        CommandResult[] results = new CommandResult[commandCount];
+        List<EventId>? publishedEvents = null;
         int acceptedCount = 0;
         int rejectedCount = 0;
 
-        for (int index = 0; index < merged.Count; index++)
+        for (int index = 0; index < commandCount; index++)
         {
             ICommand command = merged[index].Command;
             CommandResult result;
@@ -130,7 +153,7 @@ public sealed class CommitCoordinator : ICommitCoordinator
             }
             else
             {
-                EventId[] freshEventIds = Array.Empty<EventId>();
+                EventId[] freshEventIds;
                 try
                 {
                     result = ProcessCommand(tick, command, out freshEventIds);
@@ -144,13 +167,13 @@ public sealed class CommitCoordinator : ICommitCoordinator
                         FormatExceptionReason(exception));
                 }
 
-                for (int eventIndex = 0; eventIndex < freshEventIds.Length; eventIndex++)
+                if (freshEventIds.Length > 0)
                 {
-                    publishedEvents.Add(freshEventIds[eventIndex]);
+                    (publishedEvents ??= new List<EventId>()).AddRange(freshEventIds);
                 }
             }
 
-            results.Add(result);
+            results[index] = result;
             if (result.Accepted)
             {
                 acceptedCount++;
@@ -165,8 +188,8 @@ public sealed class CommitCoordinator : ICommitCoordinator
             tick,
             acceptedCount,
             rejectedCount,
-            Array.AsReadOnly(results.ToArray()),
-            Array.AsReadOnly(publishedEvents.ToArray()));
+            Array.AsReadOnly(results),
+            publishedEvents is null ? EmptyPublishedEvents : Array.AsReadOnly(publishedEvents.ToArray()));
     }
 
     private ErrorCode GetUnexpectedFailureErrorCode()
@@ -181,13 +204,11 @@ public sealed class CommitCoordinator : ICommitCoordinator
         return $"{exception.GetType().Name}: {exception.Message}";
     }
 
-    private static List<IntentBuffer> ValidateAndOrderBuffers(IReadOnlyList<IntentBuffer> buffers)
+    private static IntentBuffer[] ValidateAndOrderBuffers(IReadOnlyList<IntentBuffer> buffers)
     {
-        List<IntentBuffer> ordered = new(buffers.Count);
-        HashSet<IntentBuffer> seenBuffers = new();
-        HashSet<BufferIdentity> seenIdentities = new();
-
-        for (int index = 0; index < buffers.Count; index++)
+        int count = buffers.Count;
+        IntentBuffer[] ordered = new IntentBuffer[count];
+        for (int index = 0; index < count; index++)
         {
             IntentBuffer? buffer = buffers[index];
             if (buffer is null)
@@ -197,40 +218,77 @@ public sealed class CommitCoordinator : ICommitCoordinator
                     nameof(buffers));
             }
 
-            if (!seenBuffers.Add(buffer))
-            {
-                throw new ArgumentException(
-                    $"Intent buffer at index {index} for processor '{buffer.ProcessorId}' partition " +
-                    $"{buffer.PartitionId} is referenced more than once.",
-                    nameof(buffers));
-            }
-
-            BufferIdentity identity = new(buffer.ProcessorId, buffer.PartitionId);
-            if (!seenIdentities.Add(identity))
-            {
-                throw new ArgumentException(
-                    $"Intent buffer at index {index} duplicates processor '{buffer.ProcessorId}' " +
-                    $"partition {buffer.PartitionId}.",
-                    nameof(buffers));
-            }
-
-            ordered.Add(buffer);
+            ordered[index] = buffer;
         }
 
-        ordered.Sort(IntentBufferComparer.Instance);
+        if (count <= PairwiseDuplicateLimit)
+        {
+            for (int index = 1; index < count; index++)
+            {
+                IntentBuffer buffer = ordered[index];
+                for (int previous = 0; previous < index; previous++)
+                {
+                    if (ReferenceEquals(ordered[previous], buffer))
+                    {
+                        throw new ArgumentException(
+                            $"Intent buffer at index {index} for processor '{buffer.ProcessorId}' partition " +
+                            $"{buffer.PartitionId} is referenced more than once.",
+                            nameof(buffers));
+                    }
+                }
+
+                for (int previous = 0; previous < index; previous++)
+                {
+                    IntentBuffer other = ordered[previous];
+                    if (other.ProcessorId == buffer.ProcessorId && other.PartitionId == buffer.PartitionId)
+                    {
+                        throw new ArgumentException(
+                            $"Intent buffer at index {index} duplicates processor '{buffer.ProcessorId}' " +
+                            $"partition {buffer.PartitionId}.",
+                            nameof(buffers));
+                    }
+                }
+            }
+        }
+        else
+        {
+            HashSet<IntentBuffer> seenBuffers = new(count);
+            HashSet<BufferIdentity> seenIdentities = new(count);
+            for (int index = 0; index < count; index++)
+            {
+                IntentBuffer buffer = ordered[index];
+                if (!seenBuffers.Add(buffer))
+                {
+                    throw new ArgumentException(
+                        $"Intent buffer at index {index} for processor '{buffer.ProcessorId}' partition " +
+                        $"{buffer.PartitionId} is referenced more than once.",
+                        nameof(buffers));
+                }
+
+                BufferIdentity identity = new(buffer.ProcessorId, buffer.PartitionId);
+                if (!seenIdentities.Add(identity))
+                {
+                    throw new ArgumentException(
+                        $"Intent buffer at index {index} duplicates processor '{buffer.ProcessorId}' " +
+                        $"partition {buffer.PartitionId}.",
+                        nameof(buffers));
+                }
+            }
+        }
+
+        Array.Sort(ordered, IntentBufferComparer.Instance);
         return ordered;
     }
 
-    private static List<FrozenIntentBuffer> FreezeBuffers(List<IntentBuffer> orderedBuffers)
+    private static IReadOnlyList<ICommand>[] FreezeBuffers(IntentBuffer[] orderedBuffers)
     {
-        List<FrozenIntentBuffer> frozenBuffers = new(orderedBuffers.Count);
-        for (int index = 0; index < orderedBuffers.Count; index++)
+        IReadOnlyList<ICommand>[] frozen = new IReadOnlyList<ICommand>[orderedBuffers.Length];
+        for (int index = 0; index < orderedBuffers.Length; index++)
         {
             IntentBuffer buffer = orderedBuffers[index];
-            IReadOnlyList<ICommand> snapshot;
             try
             {
-                snapshot = buffer.Freeze();
+                frozen[index] = buffer.Freeze();
             }
             catch (InvalidOperationException exception)
             {
@@ -239,23 +297,31 @@ public sealed class CommitCoordinator : ICommitCoordinator
                     $"could not be frozen: {exception.Message}",
                     exception);
             }
-
-            frozenBuffers.Add(new FrozenIntentBuffer(buffer.ProcessorId, buffer.PartitionId, snapshot));
         }
 
-        return frozenBuffers;
+        return frozen;
     }
 
-    private List<MergedCommand> MergeBuffers(long tick, List<FrozenIntentBuffer> frozenBuffers)
+    private MergedCommand[] MergeBuffers(
+        long tick,
+        IntentBuffer[] orderedBuffers,
+        IReadOnlyList<ICommand>[] frozen)
     {
-        List<MergedCommand> merged = new();
-        for (int bufferIndex = 0; bufferIndex < frozenBuffers.Count; bufferIndex++)
+        int commandCount = 0;
+        for (int index = 0; index < frozen.Length; index++)
         {
-            FrozenIntentBuffer buffer = frozenBuffers[bufferIndex];
-            IReadOnlyList<ICommand> frozen = buffer.Commands;
-            for (int localSequence = 0; localSequence < frozen.Count; localSequence++)
+            commandCount += frozen[index].Count;
+        }
+
+        MergedCommand[] merged = new MergedCommand[commandCount];
+        int mergedIndex = 0;
+        for (int bufferIndex = 0; bufferIndex < orderedBuffers.Length; bufferIndex++)
+        {
+            IntentBuffer buffer = orderedBuffers[bufferIndex];
+            IReadOnlyList<ICommand> commands = frozen[bufferIndex];
+            for (int localSequence = 0; localSequence < commands.Count; localSequence++)
             {
-                ICommand? command = frozen[localSequence];
+                ICommand? command = commands[localSequence];
                 if (command is null)
                 {
                     throw new InvalidOperationException(
@@ -270,7 +336,7 @@ public sealed class CommitCoordinator : ICommitCoordinator
                     buffer.PartitionId,
                     localSequence,
                     command.Id);
-                merged.Add(new MergedCommand(orderKey, command));
+                merged[mergedIndex++] = new MergedCommand(orderKey, command);
             }
         }
 
@@ -301,10 +367,9 @@ public sealed class CommitCoordinator : ICommitCoordinator
             return RejectFromError(command.Id, envelopeError);
         }
 
-        Result<Unit> validation = _handlers.Validate(command);
-        if (!validation.IsSuccess)
+        if (!_handlers.TryResolve(command, out CommandHandlerRegistry.Registration? registration, out GsrError handlerError))
         {
-            return RejectFromError(command.Id, validation.Error);
+            return RejectFromError(command.Id, handlerError);
         }
 
         if (!_options.IsCommitAuthorized)
@@ -354,14 +419,10 @@ public sealed class CommitCoordinator : ICommitCoordinator
             }
         }
 
-        CommandContext context = new(
-            _worldId,
-            tick,
-            envelope.IssuerId,
-            envelope.Causality,
-            _options.IsCommitAuthorized);
+        // Consecutive commands usually share tick, issuer and causality; the immutable context is reused for them.
+        CommandContext context = ResolveContext(tick, envelope);
 
-        Result<CommandResult> dispatch = _handlers.Dispatch(command, in context);
+        Result<CommandResult> dispatch = registration.Adapter.Handle(command, in context);
         if (!dispatch.IsSuccess)
         {
             return RejectFromError(command.Id, dispatch.Error);
@@ -421,6 +482,29 @@ public sealed class CommitCoordinator : ICommitCoordinator
         }
 
         return handlerResult;
+    }
+
+    private CommandContext ResolveContext(long tick, CommandEnvelope envelope)
+    {
+        bool isCommitAuthorized = _options.IsCommitAuthorized;
+        CommandContext? last = _lastContext;
+        if (last is not null &&
+            last.Tick == tick &&
+            last.IsCommitAuthorized == isCommitAuthorized &&
+            last.Causality == envelope.Causality &&
+            string.Equals(last.IssuerId, envelope.IssuerId, StringComparison.Ordinal))
+        {
+            return last;
+        }
+
+        CommandContext context = new(
+            _worldId,
+            tick,
+            envelope.IssuerId,
+            envelope.Causality,
+            isCommitAuthorized);
+        _lastContext = context;
+        return context;
     }
 
     private static bool TryCollectEventIds(
@@ -547,20 +631,17 @@ public sealed class CommitCoordinator : ICommitCoordinator
 
     private readonly record struct BufferIdentity(string ProcessorId, int PartitionId);
 
-    private sealed class FrozenIntentBuffer
+    private readonly struct MergedCommand
     {
-        public FrozenIntentBuffer(string processorId, int partitionId, IReadOnlyList<ICommand> commands)
+        public MergedCommand(CommandOrderKey orderKey, ICommand command)
         {
-            ProcessorId = processorId;
-            PartitionId = partitionId;
-            Commands = commands;
+            OrderKey = orderKey;
+            Command = command;
         }
 
-        public string ProcessorId { get; }
+        public CommandOrderKey OrderKey { get; }
 
-        public int PartitionId { get; }
-
-        public IReadOnlyList<ICommand> Commands { get; }
+        public ICommand Command { get; }
     }
 
     private sealed class IntentBufferComparer : IComparer<IntentBuffer>
@@ -593,19 +674,6 @@ public sealed class CommitCoordinator : ICommitCoordinator
         }
     }
 
-    private sealed class MergedCommand
-    {
-        public MergedCommand(CommandOrderKey orderKey, ICommand command)
-        {
-            OrderKey = orderKey;
-            Command = command;
-        }
-
-        public CommandOrderKey OrderKey { get; }
-
-        public ICommand Command { get; }
-    }
-
     private sealed class MergedCommandComparer : IComparer<MergedCommand>
     {
         public static MergedCommandComparer Instance { get; } = new();
@@ -614,23 +682,8 @@ public sealed class CommitCoordinator : ICommitCoordinator
         {
         }
 
-        public int Compare(MergedCommand? x, MergedCommand? y)
+        public int Compare(MergedCommand x, MergedCommand y)
         {
-            if (ReferenceEquals(x, y))
-            {
-                return 0;
-            }
-
-            if (x is null)
-            {
-                return -1;
-            }
-
-            if (y is null)
-            {
-                return 1;
-            }
-
             int comparison = SchedulingCommandOrderKeyComparer.Instance.Compare(x.OrderKey, y.OrderKey);
             if (comparison != 0)
             {

@@ -16,13 +16,13 @@ public interface ICommandHandler<TCommand> where TCommand : ICommand
 
 /// <summary>
 /// Registry mapping one concrete command type and its schema/version to a unique typed handler. Registrations
-/// are safe-point configuration; duplicate command types or duplicate schema/version pairs are rejected.
+/// are safe-point configuration; duplicate command types or duplicate schema/version pairs are rejected. Lookups
+/// never take a lock: they read the immutable snapshot published by the latest registration.
 /// </summary>
 public sealed class CommandHandlerRegistry
 {
     private readonly object _sync = new();
-    private readonly Dictionary<Type, Registration> _byCommandType = new();
-    private readonly Dictionary<SchemaVersionKey, Registration> _bySchemaVersion = new();
+    private volatile RegistrySnapshot _snapshot = RegistrySnapshot.Empty;
 
     /// <summary>
     /// Registers the unique handler for <typeparamref name="TCommand"/> and its command schema/version.
@@ -64,7 +64,8 @@ public sealed class CommandHandlerRegistry
 
         lock (_sync)
         {
-            if (_byCommandType.ContainsKey(commandType))
+            RegistrySnapshot current = _snapshot;
+            if (current.ByCommandType.ContainsKey(commandType))
             {
                 return Result<Unit>.Failure(new GsrError(
                     ErrorCode.DuplicateIdentity,
@@ -73,7 +74,7 @@ public sealed class CommandHandlerRegistry
             }
 
             SchemaVersionKey key = new(schema, schemaVersion);
-            if (_bySchemaVersion.TryGetValue(key, out Registration? existing))
+            if (current.BySchemaVersion.TryGetValue(key, out Registration? existing))
             {
                 return Result<Unit>.Failure(new GsrError(
                     ErrorCode.DuplicateIdentity,
@@ -86,8 +87,13 @@ public sealed class CommandHandlerRegistry
                 schema,
                 schemaVersion,
                 new TypedHandlerAdapter<TCommand>(handler));
-            _byCommandType.Add(commandType, registration);
-            _bySchemaVersion.Add(key, registration);
+
+            // Copy-on-write: readers keep using the previous snapshot until the new one is fully built.
+            Dictionary<Type, Registration> byCommandType = new(current.ByCommandType);
+            byCommandType.Add(commandType, registration);
+            Dictionary<SchemaVersionKey, Registration> bySchemaVersion = new(current.BySchemaVersion);
+            bySchemaVersion.Add(key, registration);
+            _snapshot = new RegistrySnapshot(byCommandType, bySchemaVersion);
             return Result<Unit>.Success(Unit.Value);
         }
     }
@@ -120,7 +126,12 @@ public sealed class CommandHandlerRegistry
         return registration.Adapter.Handle(command, in context);
     }
 
-    private bool TryResolve(
+    /// <summary>
+    /// Resolves the unique registration for <paramref name="command"/> after the same validation as
+    /// <see cref="Validate"/>. The commit coordinator uses the returned registration to dispatch the command
+    /// without a second lookup.
+    /// </summary>
+    internal bool TryResolve(
         ICommand command,
         [NotNullWhen(true)] out Registration? registration,
         out GsrError error)
@@ -150,45 +161,43 @@ public sealed class CommandHandlerRegistry
             return false;
         }
 
-        lock (_sync)
+        RegistrySnapshot snapshot = _snapshot;
+        Type commandType = command.GetType();
+        if (!snapshot.ByCommandType.TryGetValue(commandType, out Registration? typeRegistration))
         {
-            Type commandType = command.GetType();
-            if (!_byCommandType.TryGetValue(commandType, out Registration? typeRegistration))
-            {
-                if (!_bySchemaVersion.ContainsKey(new SchemaVersionKey(command.Schema, command.SchemaVersion)))
-                {
-                    error = new GsrError(
-                        ErrorCode.SchemaMismatch,
-                        "Command schema/version is not registered.",
-                        $"Schema '{command.Schema.Value}' version {command.SchemaVersion} has no handler registration.");
-                    return false;
-                }
-
-                error = new GsrError(
-                    ErrorCode.NotFound,
-                    "No command handler is registered for the command type.",
-                    $"Command type '{commandType.FullName}' has no registered handler.");
-                return false;
-            }
-
-            if (typeRegistration.Schema != command.Schema ||
-                typeRegistration.SchemaVersion != command.SchemaVersion)
+            if (!snapshot.BySchemaVersion.ContainsKey(new SchemaVersionKey(command.Schema, command.SchemaVersion)))
             {
                 error = new GsrError(
                     ErrorCode.SchemaMismatch,
-                    "Command schema/version does not match the registered handler schema.",
-                    $"Command type '{commandType.FullName}' is registered to schema " +
-                    $"'{typeRegistration.Schema.Value}' version {typeRegistration.SchemaVersion}.");
+                    "Command schema/version is not registered.",
+                    $"Schema '{command.Schema.Value}' version {command.SchemaVersion} has no handler registration.");
                 return false;
             }
 
-            registration = typeRegistration;
-            error = default;
-            return true;
+            error = new GsrError(
+                ErrorCode.NotFound,
+                "No command handler is registered for the command type.",
+                $"Command type '{commandType.FullName}' has no registered handler.");
+            return false;
         }
+
+        if (typeRegistration.Schema != command.Schema ||
+            typeRegistration.SchemaVersion != command.SchemaVersion)
+        {
+            error = new GsrError(
+                ErrorCode.SchemaMismatch,
+                "Command schema/version does not match the registered handler schema.",
+                $"Command type '{commandType.FullName}' is registered to schema " +
+                $"'{typeRegistration.Schema.Value}' version {typeRegistration.SchemaVersion}.");
+            return false;
+        }
+
+        registration = typeRegistration;
+        error = default;
+        return true;
     }
 
-    private sealed class Registration
+    internal sealed class Registration
     {
         public Registration(
             Type commandType,
@@ -211,7 +220,7 @@ public sealed class CommandHandlerRegistry
         public IHandlerAdapter Adapter { get; }
     }
 
-    private interface IHandlerAdapter
+    internal interface IHandlerAdapter
     {
         Result<CommandResult> Handle(ICommand command, in CommandContext context);
     }
@@ -236,6 +245,26 @@ public sealed class CommandHandlerRegistry
 
             return Result<CommandResult>.Success(_handler.Handle(in typedCommand, in context));
         }
+    }
+
+    /// <summary>Immutable pair of lookup tables published atomically by each registration.</summary>
+    private sealed class RegistrySnapshot
+    {
+        public static readonly RegistrySnapshot Empty = new(
+            new Dictionary<Type, Registration>(),
+            new Dictionary<SchemaVersionKey, Registration>());
+
+        public RegistrySnapshot(
+            Dictionary<Type, Registration> byCommandType,
+            Dictionary<SchemaVersionKey, Registration> bySchemaVersion)
+        {
+            ByCommandType = byCommandType;
+            BySchemaVersion = bySchemaVersion;
+        }
+
+        public Dictionary<Type, Registration> ByCommandType { get; }
+
+        public Dictionary<SchemaVersionKey, Registration> BySchemaVersion { get; }
     }
 
     private readonly record struct SchemaVersionKey(SchemaId Schema, int SchemaVersion);

@@ -1,3 +1,4 @@
+using System.Collections;
 using Gsr.Abstractions.Commands;
 using Gsr.Abstractions.Results;
 
@@ -14,8 +15,14 @@ namespace Gsr.Scheduling.Contracts;
 /// </summary>
 public sealed class IntentBuffer : ICommandProposalSink
 {
+    private const int InitialCapacity = 4;
+
+    private static readonly IReadOnlyList<ICommand> EmptySnapshot =
+        new FrozenCommandList(Array.Empty<ICommand>(), 0);
+
     private readonly object _sync = new();
-    private readonly List<ICommand> _commands = new();
+    private ICommand[]? _commands;
+    private int _count;
     private bool _frozen;
 
     public IntentBuffer(string processorId, int partitionId)
@@ -44,7 +51,7 @@ public sealed class IntentBuffer : ICommandProposalSink
         {
             lock (_sync)
             {
-                return _commands.Count;
+                return _count;
             }
         }
     }
@@ -88,11 +95,22 @@ public sealed class IntentBuffer : ICommandProposalSink
                     "Command proposal schema version must be positive."));
             }
 
-            _commands.Add(command);
+            ICommand[] commands = _commands ??= new ICommand[InitialCapacity];
+            if (_count == commands.Length)
+            {
+                Array.Resize(ref commands, commands.Length * 2);
+                _commands = commands;
+            }
+
+            commands[_count++] = command;
             return Result<Unit>.Success(Unit.Value);
         }
     }
 
+    /// <summary>
+    /// Freezes the buffer and detaches its storage as the immutable snapshot. The buffer keeps only its count, so
+    /// the snapshot is handed off without copying and stays valid for the lifetime of the returned list.
+    /// </summary>
     public IReadOnlyList<ICommand> Freeze()
     {
         lock (_sync)
@@ -103,7 +121,82 @@ public sealed class IntentBuffer : ICommandProposalSink
             }
 
             _frozen = true;
-            return Array.AsReadOnly(_commands.ToArray());
+            ICommand[]? commands = _commands;
+            if (commands is null || _count == 0)
+            {
+                return EmptySnapshot;
+            }
+
+            _commands = null;
+            return new FrozenCommandList(commands, _count);
         }
+    }
+
+    /// <summary>Read-only fixed-length view over the first <c>count</c> items of a detached command array.</summary>
+    private sealed class FrozenCommandList : IReadOnlyList<ICommand>, IList<ICommand>
+    {
+        private readonly ICommand[] _items;
+        private readonly int _count;
+
+        public FrozenCommandList(ICommand[] items, int count)
+        {
+            _items = items;
+            _count = count;
+        }
+
+        public int Count => _count;
+
+        public ICommand this[int index]
+        {
+            get
+            {
+                if ((uint)index >= (uint)_count)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(index));
+                }
+
+                return _items[index];
+            }
+        }
+
+        ICommand IList<ICommand>.this[int index]
+        {
+            get => this[index];
+            set => throw new NotSupportedException("The frozen intent buffer snapshot is read-only.");
+        }
+
+        bool ICollection<ICommand>.IsReadOnly => true;
+
+        public IEnumerator<ICommand> GetEnumerator()
+        {
+            for (int index = 0; index < _count; index++)
+            {
+                yield return _items[index];
+            }
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        void ICollection<ICommand>.Add(ICommand item) =>
+            throw new NotSupportedException("The frozen intent buffer snapshot is read-only.");
+
+        void ICollection<ICommand>.Clear() =>
+            throw new NotSupportedException("The frozen intent buffer snapshot is read-only.");
+
+        bool ICollection<ICommand>.Contains(ICommand item) => Array.IndexOf(_items, item, 0, _count) >= 0;
+
+        void ICollection<ICommand>.CopyTo(ICommand[] array, int arrayIndex) =>
+            Array.Copy(_items, 0, array, arrayIndex, _count);
+
+        bool ICollection<ICommand>.Remove(ICommand item) =>
+            throw new NotSupportedException("The frozen intent buffer snapshot is read-only.");
+
+        int IList<ICommand>.IndexOf(ICommand item) => Array.IndexOf(_items, item, 0, _count);
+
+        void IList<ICommand>.Insert(int index, ICommand item) =>
+            throw new NotSupportedException("The frozen intent buffer snapshot is read-only.");
+
+        void IList<ICommand>.RemoveAt(int index) =>
+            throw new NotSupportedException("The frozen intent buffer snapshot is read-only.");
     }
 }

@@ -326,6 +326,126 @@ public sealed class IntentBufferTests
         Assert.Equal(snapshot.Count, buffer.Count);
     }
 
+    [Fact]
+    public void Freeze_MoreCommandsThanInitialCapacity_PreservesAdditionOrderAsLocalSequence()
+    {
+        IntentBuffer buffer = new("proc.a", 0);
+        const int commandCount = 40;
+        ICommand[] commands = new ICommand[commandCount];
+        for (int index = 0; index < commandCount; index++)
+        {
+            commands[index] = Command((ulong)(index + 1), tag: "bulk");
+            ExpectSuccess(buffer.Add(commands[index]));
+        }
+
+        IReadOnlyList<ICommand> frozen = buffer.Freeze();
+
+        Assert.Equal(commands, frozen.ToArray());
+    }
+
+    [Fact]
+    public void Freeze_NonEmptySnapshot_ReportsReadOnly()
+    {
+        IntentBuffer buffer = new("proc.a", 0);
+        ExpectSuccess(buffer.Add(Command(1)));
+
+        IList<ICommand> snapshot = Assert.IsAssignableFrom<IList<ICommand>>(buffer.Freeze());
+
+        Assert.True(snapshot.IsReadOnly);
+    }
+
+    [Theory]
+    [InlineData("add")]
+    [InlineData("clear")]
+    [InlineData("insert")]
+    [InlineData("remove")]
+    [InlineData("removeAt")]
+    [InlineData("replace")]
+    public void Freeze_SnapshotListMutation_ThrowsNotSupportedException(string mutation)
+    {
+        IntentBuffer buffer = new("proc.a", 0);
+        ExpectSuccess(buffer.Add(Command(1)));
+        IList<ICommand> snapshot = Assert.IsAssignableFrom<IList<ICommand>>(buffer.Freeze());
+
+        Assert.Throws<NotSupportedException>(() => ApplyMutation(snapshot, mutation));
+    }
+
+    [Fact]
+    public void Freeze_SnapshotIndexOf_ReturnsLocalSequenceOfAcceptedCommand()
+    {
+        IntentBuffer buffer = new("proc.a", 0);
+        TestCommand first = Command(1);
+        TestCommand second = Command(2);
+        ExpectSuccess(buffer.Add(first));
+        Assert.False(buffer.Add(null!).IsSuccess);
+        ExpectSuccess(buffer.Add(second));
+        IList<ICommand> snapshot = Assert.IsAssignableFrom<IList<ICommand>>(buffer.Freeze());
+
+        Assert.Equal(1, snapshot.IndexOf(second));
+    }
+
+    [Fact]
+    public void Freeze_SnapshotContains_RecognizesAcceptedCommand()
+    {
+        IntentBuffer buffer = new("proc.a", 0);
+        TestCommand first = Command(1);
+        ExpectSuccess(buffer.Add(first));
+        IList<ICommand> snapshot = Assert.IsAssignableFrom<IList<ICommand>>(buffer.Freeze());
+
+        Assert.True(snapshot.Contains(first));
+    }
+
+    [Fact]
+    public void Freeze_SnapshotContains_RejectsCommandNeverAccepted()
+    {
+        IntentBuffer buffer = new("proc.a", 0);
+        ExpectSuccess(buffer.Add(Command(1)));
+        IList<ICommand> snapshot = Assert.IsAssignableFrom<IList<ICommand>>(buffer.Freeze());
+
+        Assert.False(snapshot.Contains(Command(2)));
+    }
+
+    [Fact]
+    public void Freeze_SnapshotCopyTo_CopiesAcceptedCommandsAtTargetIndex()
+    {
+        IntentBuffer buffer = new("proc.a", 0);
+        TestCommand first = Command(1);
+        TestCommand second = Command(2);
+        ExpectSuccess(buffer.Add(first));
+        ExpectSuccess(buffer.Add(second));
+        IList<ICommand> snapshot = Assert.IsAssignableFrom<IList<ICommand>>(buffer.Freeze());
+        ICommand[] copy = new ICommand[4];
+
+        snapshot.CopyTo(copy, 1);
+
+        Assert.Equal(new ICommand?[] { null, first, second, null }, copy);
+    }
+
+    private static void ApplyMutation(IList<ICommand> snapshot, string mutation)
+    {
+        switch (mutation)
+        {
+            case "add":
+                snapshot.Add(Command(2));
+                break;
+            case "clear":
+                snapshot.Clear();
+                break;
+            case "insert":
+                snapshot.Insert(0, Command(2));
+                break;
+            case "remove":
+                snapshot.Remove(Command(1));
+                break;
+            case "removeAt":
+                snapshot.RemoveAt(0);
+                break;
+            default:
+                snapshot[0] = Command(2);
+                break;
+        }
+    }
+
     private static TestCommand Command(
         ulong low,
         SchemaId? schema = null,

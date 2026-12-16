@@ -28,6 +28,11 @@ public sealed class RulePlanRegistry : IRulePlanProvider
     private readonly object _sync = new();
     private readonly Dictionary<DefinitionRef, CompiledRulePlan> _plans = new();
 
+    // A DefinitionRef is hashed through three strings on every lookup. Instances usually carry bitwise copies of
+    // the registered reference, so this direct-mapped cache resolves them by string object identity instead and
+    // only falls back to the dictionary (and its lock) for references built from other string objects.
+    private readonly PlanIdentityEntry?[] _plansByIdentity = new PlanIdentityEntry[PlanIdentityCacheSize];
+
     public Result<Unit> Register(CompiledRulePlan? plan)
     {
         if (plan is null)
@@ -88,10 +93,25 @@ public sealed class RulePlanRegistry : IRulePlanProvider
                 "Rule definition reference identifier is empty."));
         }
 
+        string? contentHash = definition.ContentHash;
+        int slot = contentHash is null
+            ? -1
+            : (int)((uint)RuntimeHelpers.GetHashCode(contentHash) & (PlanIdentityCacheSize - 1));
+        PlanIdentityEntry? identityEntry = slot < 0 ? null : Volatile.Read(ref _plansByIdentity[slot]);
+        if (identityEntry is not null && HasSameIdentity(identityEntry.Definition, definition))
+        {
+            return Result<CompiledRulePlan>.Success(identityEntry.Plan);
+        }
+
         lock (_sync)
         {
             if (_plans.TryGetValue(definition, out CompiledRulePlan? plan))
             {
+                if (slot >= 0)
+                {
+                    Volatile.Write(ref _plansByIdentity[slot], new PlanIdentityEntry(definition, plan));
+                }
+
                 return Result<CompiledRulePlan>.Success(plan);
             }
         }
@@ -102,6 +122,33 @@ public sealed class RulePlanRegistry : IRulePlanProvider
             $"Definition={definition.Id.Namespace}.{definition.Id.Name}; " +
             $"Version={definition.Version.Major}.{definition.Version.Minor}.{definition.Version.Patch}; " +
             $"Hash={definition.ContentHash}."));
+    }
+
+    private const int PlanIdentityCacheSize = 16;
+
+    /// <summary>
+    /// Reference equality of all three strings plus an equal version implies value equality of the whole
+    /// reference, because <see cref="DefinitionId"/> has no other fields.
+    /// </summary>
+    private static bool HasSameIdentity(DefinitionRef cached, DefinitionRef requested)
+    {
+        return ReferenceEquals(cached.ContentHash, requested.ContentHash) &&
+            ReferenceEquals(cached.Id.Namespace, requested.Id.Namespace) &&
+            ReferenceEquals(cached.Id.Name, requested.Id.Name) &&
+            cached.Version == requested.Version;
+    }
+
+    private sealed class PlanIdentityEntry
+    {
+        public PlanIdentityEntry(DefinitionRef definition, CompiledRulePlan plan)
+        {
+            Definition = definition;
+            Plan = plan;
+        }
+
+        public DefinitionRef Definition { get; }
+
+        public CompiledRulePlan Plan { get; }
     }
 }
 
@@ -862,7 +909,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                 false);
         }
 
-        PlannedActionData[] plannedActions = new PlannedActionData[targetCount * actions.Count];
+        RulePlannedAction[] plannedActions = new RulePlannedAction[targetCount * actions.Count];
         int plannedCount = 0;
         int totalCommands = 0;
         for (int targetIndex = 0; targetIndex < targetCount; targetIndex++)
@@ -941,7 +988,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
                     return FailureResult(instance, ErrorCode.BudgetExceeded, diagnostics, true);
                 }
 
-                plannedActions[plannedCount++] = new PlannedActionData(
+                plannedActions[plannedCount++] = new RulePlannedAction(
                     actionOrdinal,
                     action.Kind,
                     target,
@@ -1034,7 +1081,6 @@ public sealed class RuleEvaluator : IRuleEvaluator
             causalDepth,
             targetCount,
             counter.Used,
-            out long expectedInstanceVersion,
             out ErrorCode batchError,
             out RuleDiagnostic? batchDiagnostic);
         if (batch is null)
@@ -1047,13 +1093,12 @@ public sealed class RuleEvaluator : IRuleEvaluator
         }
 
         RuleActionBatchValidationResult batchValidation =
-            RuleActionBatchValidator.ValidateWithVersion(
+            RuleActionBatchValidator.Validate(
                 batch,
                 instance,
                 plan,
                 context,
-                context.SimulationTick,
-                expectedInstanceVersion);
+                context.SimulationTick);
         if (!batchValidation.IsValid)
         {
             List<RuleDiagnostic> validationDiagnostics = diagnostics is null
@@ -2751,7 +2796,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
         RuleInstanceRecord instance,
         RuleDefinition definition,
         CompiledRulePlan plan,
-        PlannedActionData[] plannedActions,
+        RulePlannedAction[] plannedActions,
         int plannedActionCount,
         IReadOnlyList<OwnedResourceIntent> resourceIntents,
         in RuleEvaluationContext context,
@@ -2759,27 +2804,15 @@ public sealed class RuleEvaluator : IRuleEvaluator
         ushort causalDepth,
         int targetCount,
         int instructionUsed,
-        out long expectedInstanceVersion,
         out ErrorCode errorCode,
         out RuleDiagnostic? diagnostic)
     {
         ICommand[] commands;
-        RuleActionCommandSource[] sources;
         int commandCount;
         if (plannedActionCount == 1)
         {
-            PlannedActionData onlyPlanned = plannedActions[0];
-            commands = onlyPlanned.Commands;
+            commands = plannedActions[0].Commands;
             commandCount = commands.Length;
-            sources = new RuleActionCommandSource[commandCount];
-            for (int commandOrdinal = 0; commandOrdinal < commandCount; commandOrdinal++)
-            {
-                sources[commandOrdinal] = new RuleActionCommandSource(
-                    commandOrdinal,
-                    onlyPlanned.ActionOrdinal,
-                    onlyPlanned.Kind,
-                    onlyPlanned.Target);
-            }
         }
         else
         {
@@ -2790,20 +2823,13 @@ public sealed class RuleEvaluator : IRuleEvaluator
             }
 
             commands = new ICommand[commandCount];
-            sources = new RuleActionCommandSource[commandCount];
             int commandOrdinal = 0;
             for (int plannedIndex = 0; plannedIndex < plannedActionCount; plannedIndex++)
             {
-                PlannedActionData planned = plannedActions[plannedIndex];
-                for (int commandIndex = 0; commandIndex < planned.Commands.Length; commandIndex++)
+                ICommand[] plannedCommands = plannedActions[plannedIndex].Commands;
+                for (int commandIndex = 0; commandIndex < plannedCommands.Length; commandIndex++)
                 {
-                    commands[commandOrdinal] = planned.Commands[commandIndex];
-                    sources[commandOrdinal] = new RuleActionCommandSource(
-                        commandOrdinal,
-                        planned.ActionOrdinal,
-                        planned.Kind,
-                        planned.Target);
-                    commandOrdinal++;
+                    commands[commandOrdinal++] = plannedCommands[commandIndex];
                 }
             }
         }
@@ -2820,12 +2846,11 @@ public sealed class RuleEvaluator : IRuleEvaluator
             commandCount,
             resourceIntents.Count,
             causalDepth);
-        expectedInstanceVersion = RuleActionBatch.ComputeInstanceVersion(instance);
         RuleActionBatch batch = new(
             default,
             instance.InstanceId,
             plan.PlanHash!,
-            expectedInstanceVersion,
+            0,
             context.Causality,
             signal.EventId,
             causalDepth,
@@ -2834,13 +2859,14 @@ public sealed class RuleEvaluator : IRuleEvaluator
             new TrustedReadOnlyList<ICommand>(commands),
             resourceIntents)
         {
-            CommandSources = new TrustedReadOnlyList<RuleActionCommandSource>(sources),
             Budget = batchBudget,
             BatchOrdinal = batchOrdinal,
         };
         batch.MarkBatchIdPending(instance.InstanceId, unchecked((ulong)instance.ActivationCount));
         batch.MarkIdempotencyKeyPending(instance.ActivationCount);
         batch.MarkBatchHashPending();
+        batch.MarkExpectedInstanceVersionPending(instance);
+        batch.MarkCommandSourcesPending(plannedActions, plannedActionCount, commandCount);
         errorCode = ErrorCode.None;
         diagnostic = null;
         return batch;
@@ -2975,29 +3001,6 @@ public sealed class RuleEvaluator : IRuleEvaluator
         }
 
         public TriggerPayloadFieldDefinition Definition { get; }
-    }
-
-    private readonly struct PlannedActionData
-    {
-        public PlannedActionData(
-            int actionOrdinal,
-            ActionKindId kind,
-            ObjectRef target,
-            ICommand[] commands)
-        {
-            ActionOrdinal = actionOrdinal;
-            Kind = kind;
-            Target = target;
-            Commands = commands;
-        }
-
-        public int ActionOrdinal { get; }
-
-        public ActionKindId Kind { get; }
-
-        public ObjectRef Target { get; }
-
-        public ICommand[] Commands { get; }
     }
 
     private readonly struct TriggerKeyInfo
@@ -3368,7 +3371,7 @@ public sealed class RuleEvaluator : IRuleEvaluator
             => new(default, diagnosticCode, message, NormalizeErrorCode(errorCode));
     }
 
-    private sealed record ActivationRecordOutcome(
+    private readonly record struct ActivationRecordOutcome(
         RuleInstanceRecord? Record,
         ErrorCode ErrorCode,
         RuleDiagnostic? Diagnostic)

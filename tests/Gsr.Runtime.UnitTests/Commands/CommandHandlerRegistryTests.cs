@@ -236,6 +236,53 @@ public sealed class CommandHandlerRegistryTests
         Assert.Same(rejected, result.Value);
     }
 
+    [Fact]
+    public void Register_NewCommandType_AfterLookupOfAnother_PublishesNewTypeToValidate()
+    {
+        CommandHandlerRegistry registry = new();
+        registry.Register(CommandSchema, 1, new StubHandler<TestCommand>());
+        TestCommand existing = Command(1, CommandSchema, 1);
+        registry.Validate(existing);
+
+        Result<Unit> registration = registry.Register(OtherSchema, 1, new StubHandler<OtherCommand>());
+        Assert.True(registration.IsSuccess, registration.Error.Message);
+        Result<Unit> result = registry.Validate(new OtherCommand(CommandId(1), OtherSchema, 1));
+
+        Assert.True(result.IsSuccess, result.Error.Message);
+    }
+
+    [Fact]
+    public void Register_NewCommandType_AfterLookupOfAnother_KeepsEarlierHandlerDispatchable()
+    {
+        CommandHandlerRegistry registry = new();
+        StubHandler<TestCommand> firstHandler = new();
+        registry.Register(CommandSchema, 1, firstHandler);
+        CommandContext context = Context();
+        TestCommand first = Command(1, CommandSchema, 1);
+        registry.Validate(first);
+
+        registry.Register(OtherSchema, 1, new StubHandler<OtherCommand>());
+        Result<CommandResult> result = registry.Dispatch(first, in context);
+
+        Assert.Equal(1, firstHandler.CallCount);
+        Assert.True(result.IsSuccess);
+    }
+
+    [Fact]
+    public void Register_RejectedDuplicate_LeavesExistingLookupUntouched()
+    {
+        CommandHandlerRegistry registry = new();
+        StubHandler<TestCommand> firstHandler = new();
+        registry.Register(CommandSchema, 1, firstHandler);
+        CommandContext context = Context();
+
+        Result<Unit> rejected = registry.Register(CommandSchema, 1, new StubHandler<TestCommand>());
+        Result<CommandResult> result = registry.Dispatch(Command(1, CommandSchema, 1), in context);
+
+        Assert.Equal(ErrorCode.DuplicateIdentity, rejected.Error.Code);
+        Assert.Equal(1, firstHandler.CallCount);
+    }
+
     private static TestCommand Command(ulong low, SchemaId schema, int schemaVersion)
     {
         return new TestCommand(CommandId(low), schema, schemaVersion);

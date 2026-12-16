@@ -1,3 +1,4 @@
+using System.Globalization;
 using Gsr.Abstractions.Commands;
 using Gsr.Abstractions.Identity;
 using Gsr.Abstractions.Messages;
@@ -808,6 +809,150 @@ public sealed class CommitCoordinatorTests
 
         Assert.Throws<ArgumentException>(() =>
             coordinator.Commit(Tick, new IntentBuffer[] { null! }));
+    }
+
+    [Fact]
+    public void Commit_SameBufferListedTwice_ThrowsArgumentException()
+    {
+        CommitCoordinator coordinator = CreateCoordinator(
+            RegistryWith(new StubHandler<TestCommand>()),
+            ProviderFor(Envelope(Id(1))));
+        IntentBuffer buffer = BufferWith(ProcessorA, 0, Command(1));
+
+        Assert.Throws<ArgumentException>(() => coordinator.Commit(Tick, new[] { buffer, buffer }));
+    }
+
+    [Fact]
+    public void Commit_TwoBuffersSharingProcessorAndPartition_ThrowsArgumentException()
+    {
+        CommitCoordinator coordinator = CreateCoordinator(
+            RegistryWith(new StubHandler<TestCommand>()),
+            ProviderFor(Envelope(Id(1)), Envelope(Id(2))));
+        IntentBuffer first = BufferWith(SharedProcessor, 2, Command(1));
+        IntentBuffer second = BufferWith(SharedProcessor, 2, Command(2));
+
+        Assert.Throws<ArgumentException>(() => coordinator.Commit(Tick, new[] { first, second }));
+    }
+
+    [Fact]
+    public void Commit_MoreBuffersThanPairwiseLimitWithDuplicateIdentity_ThrowsArgumentException()
+    {
+        CommitCoordinator coordinator = CreateCoordinator(
+            new CommandHandlerRegistry(),
+            new TestEnvelopeProvider());
+        List<IntentBuffer> buffers = new();
+        for (int index = 0; index < 16; index++)
+        {
+            buffers.Add(new IntentBuffer("proc.bulk." + index, 0));
+        }
+
+        buffers.Add(new IntentBuffer("proc.bulk.0", 0));
+
+        Assert.Throws<ArgumentException>(() => coordinator.Commit(Tick, buffers));
+    }
+
+    [Fact]
+    public void Commit_MoreBuffersThanPairwiseLimit_OrdersResultsByProcessor()
+    {
+        const int bufferCount = 17;
+        StubHandler<TestCommand> handler = new();
+        TestEnvelopeProvider provider = new();
+        List<IntentBuffer> buffers = new();
+        for (int index = bufferCount - 1; index >= 0; index--)
+        {
+            TestCommand command = Command((ulong)(index + 1));
+            provider.With(command.Id, Envelope(command.Id));
+            buffers.Add(BufferWith(string.Create(CultureInfo.InvariantCulture, $"proc.bulk.{index:D2}"), 0, command));
+        }
+
+        CommitBatchResult batch = CreateCoordinator(RegistryWith(handler), provider).Commit(Tick, buffers);
+
+        Assert.Equal(
+            Enumerable.Range(1, bufferCount).Select(index => Id((ulong)index)).ToArray(),
+            batch.Results.Select(result => result.CommandId).ToArray());
+    }
+
+    [Fact]
+    public void Commit_SingleBufferWithManyCommands_PreservesLocalSequenceOrder()
+    {
+        const int commandCount = 100;
+        StubHandler<TestCommand> handler = new();
+        TestEnvelopeProvider provider = new();
+        List<TestCommand> commands = new();
+        for (int index = 0; index < commandCount; index++)
+        {
+            TestCommand command = Command((ulong)(index + 1));
+            provider.With(command.Id, Envelope(command.Id));
+            commands.Add(command);
+        }
+
+        CommitBatchResult batch = CreateCoordinator(RegistryWith(handler), provider).Commit(
+            Tick,
+            new[] { BufferWith(ProcessorA, 0, commands.ToArray()) });
+
+        Assert.Equal(
+            commands.Select(command => command.Id).ToArray(),
+            batch.Results.Select(result => result.CommandId).ToArray());
+    }
+
+    [Fact]
+    public void Commit_CommandsWithDifferentIssuers_ReceiveTheirOwnEnvelopeContext()
+    {
+        TestCommand first = Command(1);
+        TestCommand second = Command(2);
+        CausalityId secondCausality = new(new StableId(90, 2));
+        StubHandler<TestCommand> handler = new();
+        CommitCoordinator coordinator = CreateCoordinator(
+            RegistryWith(handler),
+            ProviderFor(
+                Envelope(first.Id, issuerId: "issuer.first"),
+                Envelope(second.Id, issuerId: "issuer.second", causality: secondCausality)));
+        IntentBuffer buffer = BufferWith(ProcessorA, 0, first, second);
+
+        CommitBatchResult batch = coordinator.Commit(Tick, new[] { buffer });
+
+        Assert.Equal(2, batch.AcceptedCount);
+        Assert.Equal(
+            new[]
+            {
+                new CommandContext(WorldA, Tick, "issuer.first", DefaultCausality, true),
+                new CommandContext(WorldA, Tick, "issuer.second", secondCausality, true),
+            },
+            handler.ObservedContexts.ToArray());
+    }
+
+    [Fact]
+    public void Commit_CommandsWithSameEnvelopeMetadata_ReceiveEquivalentContexts()
+    {
+        TestCommand first = Command(1);
+        TestCommand second = Command(2);
+        StubHandler<TestCommand> handler = new();
+        CommitCoordinator coordinator = CreateCoordinator(
+            RegistryWith(handler),
+            ProviderFor(Envelope(first.Id), Envelope(second.Id)));
+        CommandContext expected = new(WorldA, Tick, Issuer, DefaultCausality, true);
+
+        CommitBatchResult batch = coordinator.Commit(Tick, new[] { BufferWith(ProcessorA, 0, first, second) });
+
+        Assert.Equal(2, batch.AcceptedCount);
+        Assert.All(handler.ObservedContexts, context => Assert.Equal(expected, context));
+    }
+
+    [Fact]
+    public void Commit_CommandOnLaterTick_ReceivesContextOfThatTick()
+    {
+        TestCommand first = Command(1);
+        TestCommand second = Command(2);
+        StubHandler<TestCommand> handler = new();
+        CommitCoordinator coordinator = CreateCoordinator(
+            RegistryWith(handler),
+            ProviderFor(Envelope(first.Id, targetTick: Tick), Envelope(second.Id, targetTick: Tick + 1)));
+
+        coordinator.Commit(Tick, new[] { BufferWith(ProcessorA, 0, first) });
+        CommitBatchResult laterBatch = coordinator.Commit(Tick + 1, new[] { BufferWith(ProcessorA, 0, second) });
+
+        Assert.Equal(1, laterBatch.AcceptedCount);
+        Assert.Equal(new CommandContext(WorldA, Tick + 1, Issuer, DefaultCausality, true), handler.ObservedContexts[1]);
     }
 
     private static CommitBatchResult RunMultiBufferCommit(

@@ -1,6 +1,6 @@
 # BENCH-001 · 建立 P0/P1/P2 端到端性能和 Soak 基准
 
-**任务状态**：已验收（P0 全部达标；P1/P2 Rule 差异与瓶颈见 `CHANGELOG.md` 和 `benchmarks/reports/`）。
+**任务状态**：已验收（P0/P1 全部达标；P2 Rule 差异与瓶颈见 `CHANGELOG.md` 和 `benchmarks/reports/`，后续事项见 `18-Future-Work.md`）。
 
 ## 1. 任务目的
 

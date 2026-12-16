@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Moved API-PERSIST-002 contracts (`SnapshotHeader`, `SnapshotManifest`, `ISnapshotStore`, `ISnapshotCodec`, `IMigrationStep`, `RestoreOptions`, `OpaqueRecord`) to `Gsr.Persistence.Abstractions`; `IWorldRestorer` remains implemented by `Gsr.Persistence.Json` in `Gsr.Persistence.Runtime`.
 - Optimized `SoaEntityStore` query path (ordered StableId block index, selective component filtering, reduced per-operation overhead and allocations) and `Gsr.Rules.Runtime` hot paths (target resolution and validation caching, allocation-free condition evaluation, cached action templates, lazy batch hashes/tokens, cached trigger routes and subscription keys), preserving all ordering, determinism, budget, diagnostic and rollback semantics.
+- Optimized the per-hit commit path of rule actions, preserving commit order, rejection reasons, idempotency and result semantics: `IntentBuffer` keeps commands in a plain array and hands its storage off as the frozen snapshot; `CommandHandlerRegistry` publishes registrations as an immutable snapshot so lookups take no lock and validation and dispatch share one lookup; `CommitCoordinator` builds results and merged commands in exact-size arrays, skips sorting for a single buffer (already in local-sequence order) and reuses the immutable `CommandContext` across commands with identical envelope metadata; `RuleEvaluator` resolves compiled plans by definition-reference identity and derives the action batch's instance version token and command sources only when they are read.
 - Raised the Rules benchmark default warmup for P0/P1/P2 profiles to 30 iterations to exclude tiered-JIT compilation spikes from measured percentiles without changing datasets, workloads or budgets; updated benchmark reports accordingly.
 - Dependency matrix updates approved during implementation: `Gsr.Scheduling` may reference `Gsr.Time`; `Gsr.Domains.Agriculture` and `Gsr.Domains.Organization` may reference the required Core contracts (`Runtime`, `Persistence.Abstractions`, and for Organization `Events`). Boundary tests and `04-Dependency-Graph.md` are in sync.
 - `ICommandHandler<TCommand>` and `IEventHandler<TEvent>` drop the `in` generic variance modifier required by C# CS1961 while retaining `in` parameter signatures.
@@ -35,11 +36,15 @@ Measured on this machine with the committed benchmark harness (reports under `be
 
 | Scenario | P0 P95 (budget 16.7 ms) | P1 P95 (budget 50 ms) | P2 P95 (budget 100 ms) |
 |---|---:|---:|---:|
-| `BENCH-ENTITY-001` | 5.722 ms (PASS) | 4.552 ms (PASS) | 16.358 ms (PASS) |
-| `BENCH-RULE-001` | 1.865 ms (PASS) | 52.294 ms (FAIL) | 342.524 ms (FAIL) |
+| `BENCH-ENTITY-001` | 2.339 ms (PASS) | 2.826 ms (PASS) | 10.515 ms (PASS) |
+| `BENCH-RULE-001` | 5.296 ms (PASS) | 36.199 ms (PASS) | 240.386 ms (FAIL) |
 | Event / Timer / Relation / Attribute / Persistence / Field / E2E | PASS | PASS | PASS |
 
-- P0 all scenarios pass. P1/P2 Rule budgets remain above target; the dominant remaining cost is per-hit `CommitCoordinator`/`IntentBuffer`/command-envelope allocation and handler dispatch outside the optimized `Gsr.Rules.Runtime` paths (see `benchmarks/reports/p1-summary.md`, `p2-summary.md`).
+- P0 and P1 pass every scenario. P2 Rule remains above target: P95 240.386 ms against a 100 ms budget.
+- The table was re-measured in a single run on an idle machine. Core, Persistence and Field scenarios do not execute changed code; their rows moved only because the previous report was recorded under a busier machine state.
+- Against the previous build measured on the same idle machine, Rule P95 improved from 53.931 ms to 36.199 ms at P1 and from 341.562 ms to 240.386 ms at P2, and per-tick allocation dropped by 31% (P1 47.4 MB to 32.7 MB, P2 285.0 MB to 197.1 MB).
+- P0 Rule P95 reflects GC timing rather than a tail regression: the lower allocation rate moves one gen0+gen1 collection into the 15-tick measurement window (P50 improved from 1.834 ms to 1.295 ms). With a 120-tick window (`--measure 120`) P95 improved from 3.993 ms to 3.298 ms and max from 7.708 ms to 6.832 ms at equal total GC pause.
+- The dominant remaining Rule cost is the default in-memory idempotency cache of `CommitCoordinator`, which retains every accepted command result for the lifetime of the World. A control run with a non-retaining cache spends about 10 ms less per P1 tick (29%) and 58 ms less per P2 tick (25%); bounding that retention and committing rule actions once per signal instead of once per instance are the next levers, and both change semantics. The follow-up work is planned in `docs/implementation/18-Future-Work.md`.
 - `BENCH-LONGRUN-001` (1,000,000 ticks) passes with no timer/owned-resource orphans and an explained heap slope of approximately 0.52 bytes/tick.
 
 ### Known Limitations and Compatibility Notes
@@ -52,11 +57,12 @@ Measured on this machine with the committed benchmark harness (reports under `be
 - Weather state is single-zone/single-calendar in the first version; `CalendarWeather` does not reference `Agriculture`, and calendar epoch ordinal 0 remains a baseline boundary not dispatched as an agriculture season command.
 - Field chunks use `ChunkEdgeLength <= 128`; Mod DSL L1 supports restricted JSON with root-level `x-...` opaque extensions only; L2/L3 code loading is rejected.
 - API-PERSIST-002 compatibility follows first-version +1 migration chains; unknown optional chunks are preserved as opaque records while unknown required chunks reject activation.
+- The default in-memory `CommitCoordinator` idempotency cache never evicts. Under sustained command volume it grows without bound, slows idempotency lookups and accounts for roughly a quarter of the P1/P2 Rule benchmark tick.
 - API surface deviations approved during implementation are recorded in `docs/implementation/16-Traceability-Matrix.md` and the per-task completion reports.
 
 ### Verification
 
 - `dotnet restore Gsr.sln`, Release build, `dotnet test Gsr.sln`, and `dotnet format Gsr.sln --verify-no-changes` pass.
-- 26 test assemblies, 5,833 tests passing, 0 failures.
+- 26 test assemblies, 5,863 tests passing, 0 failures.
 - Determinism harness (1/2/4/8 workers, save/load continuation), fault injection suite, persistence compatibility suite and cross-domain E2E-FIRE-001 pass.
-- Gate AC-001 through AC-010, Alpha Gate, Beta Gate and RC Gate closed; P1/P2 performance differences are recorded above and in the benchmark reports.
+- Gate AC-001 through AC-010, Alpha Gate, Beta Gate and RC Gate closed; the P2 Rule performance difference is recorded above and in the benchmark reports.

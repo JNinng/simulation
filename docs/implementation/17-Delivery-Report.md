@@ -263,15 +263,15 @@
 本节记录本工程规范落地后的实际实现交付状态；上方各节为 2026-12-15 文档包交付时的原始记录，保留历史。
 
 - **实现范围**：46 个原子任务全部实施；Solution 包含 32 个生产项目、26 个测试项目、2 个 sample、4 个 benchmark；基线为 .NET 10 / C# 14。
-- **验证结果**：`dotnet restore`、Release build、`dotnet test`、`dotnet format --verify-no-changes` 与 `eng/verify.sh` 全通过；26 个测试程序集共 5,833 项测试通过、0 失败。
+- **验证结果**：`dotnet restore`、Release build、`dotnet test`、`dotnet format --verify-no-changes` 与 `eng/verify.sh` 全通过；26 个测试程序集共 5,863 项测试通过、0 失败。
 - **Gate 状态**：AC-001–AC-010 全部通过，Alpha Gate、Beta Gate、RC Gate 已关闭；阶段收尾证据见 `16-Traceability-Matrix.md` 的实施状态表。
 - **阶段交付与关键场景**：
   - S0–S4：Solution/CI、身份与存储、Definition Catalog、Snapshot 契约/采集/原子存储/两阶段恢复/迁移/OpaqueRecord、命令/事件/时间/调度/RNG/Tick 内核、Diagnostics、Inventory/Saga/Outbox 与 Determinism/Chaos Harness。
   - S5–S6：Relation/Spatial/Field/CalendarWeather、Combat/StatusEffects/Skills/Projectiles/Agriculture/Crop/Organization 域模型与状态机。
   - S7–S8：Mod Manifest/安全点生命周期/L1 DSL、Headless Host 与 CLI、FireToFertility 跨域 E2E（E2E-FIRE-001）及跨季恢复等价。
   - S9：P0/P1/P2 基准、1M Tick Soak、JSON+Markdown 报告与 baseline 比较（`benchmarks/reports/`）。
-- **性能结果与限制**：P0 全部场景达标（Entity P95 5.722ms、Rule P95 1.865ms，预算 16.7ms）；P1/P2 Entity 达标，P1/P2 Rule 未达标（P1 P95 52.294ms >50ms，P2 P95 342.524ms >100ms）；剩余瓶颈在 CommitCoordinator/IntentBuffer/命令信封分配与处理器分发，跨场景指标及复现命令见 `benchmarks/reports/`。1M soak 无 Timer/OwnedResource orphan，heap slope 约 0.52 B/tick。Rule 基准默认预热提高到 30 轮以消除 tiered-JIT 尖峰，未改数据集/负载/预算。
+- **性能结果与限制**：P0/P1 全部场景达标（P0 Rule P95 5.296ms，预算 16.7ms；P1 Rule P95 36.199ms，预算 50ms）；P2 除 Rule 外达标，P2 Rule 未达标（P95 240.386ms >100ms）。每 hit 提交路径优化后，与优化前的构建在同机同条件下对照，Rule P95 在 P1 由 53.931ms 降至 36.199ms、P2 由 341.562ms 降至 240.386ms，每 tick 分配下降 31%（P1 47.4MB→32.7MB，P2 285.0MB→197.1MB）。P0 Rule 的 P95 数值是 GC 时点位移造成的采样伪影：分配速率下降后，15 个测量 tick 内落入 1 次 gen0+gen1 回收（P50 由 1.834ms 降至 1.295ms；`--measure 120` 下 P95 3.993ms→3.298ms、max 7.708ms→6.832ms）。剩余瓶颈是 `CommitCoordinator` 默认幂等缓存不淘汰（对照实验：不保留时 P1 每 tick 约省 10ms/29%、P2 约 58ms/25%）以及每 hit 一次提交；二者均涉及语义，需另立决策，后续事项见 `18-Future-Work.md`。跨场景指标及复现命令见 `benchmarks/reports/`。1M soak 无 Timer/OwnedResource orphan，heap slope 约 0.52 B/tick。Rule 基准默认预热提高到 30 轮以消除 tiered-JIT 尖峰，未改数据集/负载/预算。
 - **契约与依赖修正**：API-PERSIST-002 契约位于 `Gsr.Persistence.Abstractions`（`IWorldRestorer` 仍在 `Gsr.Persistence.Runtime`/`Gsr.Persistence.Json`）；经批准允许 `Gsr.Scheduling -> Gsr.Time`、Agriculture/Organization 所需 Core 契约依赖并同步 `04-Dependency-Graph.md` 与依赖规则测试；`ICommandHandler<T>`/`IEventHandler<T>` 因 C# CS1961 去掉类型参数 `in` 逆变修饰而保留 `in` 参数签名。
 - **ADR 定版**：项目负责人于 2026-12-16 依据实现、测试与基准证据完成全部剩余 ADR 定版，`02-Engineering-Decisions.md` 状态表更新为 Accepted 并新增逐项决策记录（决策人/日期/目标平台/业务约束/候选实测/兼容影响）：ADR-008/009/010/015/017 按推荐基线定版；ADR-011 锁定自有 SoA/IEntityStore；ADR-012 锁定仅 L0/L1（L2/L3 关闭）；ADR-014 锁定首版无网络同步/回滚；ADR-018 锁定首版单 World 单逻辑提交者。后续切换需另立 ADR。
 - **兼容与运行限制**：HOST-001 核心快照目前覆盖 TimeDomain/RNG/Timer/EventQueue/Tick/Seed/Identity，领域 participant 通过各自契约适配；Weather 为单 zone/单日历；Field `ChunkEdgeLength <= 128`；DSL 仅支持受限 JSON 与根级 `x-...` opaque 扩展；未知 optional chunk 原样保留、未知 required 拒绝激活。
-- **变更记录**：用户可见变更与 P1/P2 差异、兼容限制已汇总至仓库根 `CHANGELOG.md`。
+- **变更记录**：用户可见变更与 P2 Rule 差异、兼容限制已汇总至仓库根 `CHANGELOG.md`。
